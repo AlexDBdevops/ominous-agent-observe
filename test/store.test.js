@@ -237,3 +237,17 @@ test('compact() escribe por lotes y conserva todos los eventos en orden', () => 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('un id persistido enorme no saca nextId de los enteros seguros', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'observe-ids-big-'));
+  try {
+    const line = JSON.stringify({ ts: Date.now(), sessionId: 's', agentId: 's', hookName: 'Stop', payload: {}, id: Number.MAX_SAFE_INTEGER });
+    fs.writeFileSync(path.join(dir, 'events.jsonl'), line + '\n');
+    const store = new Store({ dataDir: dir });
+    const a = store.insert({ ts: Date.now(), sessionId: 's', agentId: 's', hookName: 'Stop', payload: {} });
+    const b = store.insert({ ts: Date.now(), sessionId: 's', agentId: 's', hookName: 'Stop', payload: {} });
+    assert.ok(Number.isSafeInteger(b.id) && b.id > a.id, `${a.id} → ${b.id}`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

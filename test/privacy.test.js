@@ -194,6 +194,20 @@ test('QA-02: recortar antes de redactar sigue tapando un secreto que cruza el bo
     const out = minimizePayload('PostToolUse', { tool_name: 'Bash', tool_response: { stdout: 'x'.repeat(pad) + ' ' + secret + ' fin'.repeat(5000) } });
     assert.ok(!out.tool_response.stdout.includes(fake('ghp_', 'a')), `pad ${pad}`);
   }
+  // Un secreto largo redactado antes del corte acorta el texto: el secreto
+  // partido en el corte del pre-recorte no puede asomar en lo que se enseña.
+  const jwt = fake('eyJ', 'h'.repeat(400), '.', 'p'.repeat(400), '.', 's'.repeat(400));
+  const pem = fake('-----BEGIN ', 'PRIVATE KEY-----\n', 'M'.repeat(1700), '\n-----END ', 'PRIVATE KEY-----');
+  for (const before of [jwt, pem, jwt + ' ' + pem]) {
+    for (let at = 5900; at <= 6120; at += 7) {
+      const pad = Math.max(0, at - before.length - 2);
+      const stdout = before + ' ' + 'x'.repeat(pad) + ' ' + fake('gh', 'p_', 'Z'.repeat(36)) + ' fin'.repeat(3000);
+      const out = minimizePayload('PostToolUse', { tool_name: 'Bash', tool_response: { stdout: stdout.replace(/\n/g, ' ') } }).tool_response.stdout;
+      assert.ok(!/ZZZZ|gh[p]_/.test(out), `secreto partido visible (antes ${before.length}, en ${at})`);
+    }
+  }
+  // Credenciales de curl con una URL larga delante siguen tapadas.
+  assert.doesNotMatch(redact('curl https://example.com/' + 'q'.repeat(400) + ' -u admin:' + fake('Super', 'Secret1')), /SuperSecret1/);
   // Las líneas que sobran se siguen contando.
   const lines = minimizePayload('PostToolUse', { tool_name: 'Bash', tool_response: { stdout: Array.from({ length: 30 }, (_, i) => `l${i}`).join('\n') } });
   assert.match(lines.tool_response.stdout, /\n… \(18 líneas más\)$/);

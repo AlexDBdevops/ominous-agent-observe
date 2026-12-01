@@ -208,7 +208,9 @@ export class Store {
     // El id se guarda en el fichero y se conserva al cargar, para que la vista
     // pueda seguir fusionando por id tras un reinicio. Una línea antigua sin id
     // (o con uno que no avanza) recibe el siguiente libre, en orden de carga.
-    const kept = !persist && Number.isSafeInteger(rec.id) && rec.id >= this.nextId;
+    // Por debajo de 2^52: un id enorme (fichero editado o dañado) no lleva nextId
+    // fuera de los enteros seguros, donde los id se repetirían.
+    const kept = !persist && Number.isSafeInteger(rec.id) && rec.id >= this.nextId && rec.id < 2 ** 52;
     const ev = { ...rec, id: kept ? rec.id : this.nextId };
     this.nextId = ev.id + 1;
     this.events.push(ev);

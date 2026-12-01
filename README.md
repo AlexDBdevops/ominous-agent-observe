@@ -164,6 +164,8 @@ Para que cada commit pase antes por [gitleaks](https://github.com/gitleaks/gitle
 | `OBSERVE_DATA_DIR` | — (`/data` en Docker) | Carpeta de `events.jsonl` y `tokens.json` |
 | `OBSERVE_MAX_EVENTS` | `50000` | Eventos máximos en memoria |
 
+Los números se validan al arrancar (`server/config.js`): un valor vacío o no válido (`50k`, `14d`, `-1`) usa el valor por defecto y lo avisa en el log.
+
 API: `POST /api/hooks`, `POST /api/events`, `POST /api/tokens`, `GET /api/health`, `GET /api/sessions`, `GET /api/sessions/:id/events` (`?download=1` para exportar), `GET /api/sessions/:id/tokens`, `GET /api/stream` (SSE).
 
 ### CI

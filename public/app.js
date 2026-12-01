@@ -81,7 +81,7 @@ function showAuthNotice() {
 async function getJson(url) {
   const r = await fetch(url, { cache: 'no-store' });
   if (r.status === 401) showAuthNotice();
-  if (!r.ok) throw new Error(`${url}: ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error(`${url}: ${r.status}`), { status: r.status });
   return r.json();
 }
 
@@ -128,9 +128,12 @@ async function loadEvents(id) {
   const live = pendingLive;
   pendingLive = null;
   if (state.selected === id) {
-    // Sin instantánea (p. ej. el servidor reiniciado aún no conoce la sesión)
+    // Sin instantánea porque el servidor (reiniciado) no conoce la sesión (404):
     // queda solo lo recibido en vivo, para no seguir con id de otro proceso.
-    state.events = mergeEvents(data?.events ?? [], live);
+    // Si la petición falla por otra causa (red, 5xx, 401) se conserva lo que
+    // ya había: no se vacía la vista por un corte breve.
+    const unknown = error?.status === 404;
+    state.events = data || unknown ? mergeEvents(data?.events ?? [], live) : mergeEvents(state.events, live);
     if (data) state.tokens = data.tokens ?? NO_TOKENS;
     render();
   }

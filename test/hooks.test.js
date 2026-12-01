@@ -320,3 +320,10 @@ test('QA-17: npm run demo manda el token igual que los hooks', async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('npm run demo no manda el token a un http que no sea de este equipo', async () => {
+  const DEMO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'demo.js');
+  const r = await run(DEMO, [], '', { OBSERVE_URL: 'http://192.0.2.1:4982', OBSERVE_TOKEN: 'secreto' });
+  assert.equal(r.code, 1);
+  assert.equal(r.stdout, '');
+});

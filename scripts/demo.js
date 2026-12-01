@@ -4,9 +4,15 @@
 // `hooks:install --token` en ~/.claude/hooks/ (CLAUDE_CONFIG_DIR cambia la carpeta).
 import os from 'node:os';
 import path from 'node:path';
-import { readToken } from '../hooks/ominous-observe-common.mjs';
+import { readToken, resolveBase } from '../hooks/ominous-observe-common.mjs';
 
-const base = (process.env.OBSERVE_URL || 'http://127.0.0.1:4982').replace(/\/$/, '');
+// Mismas reglas que los hooks: http solo hacia este equipo, fuera de él https.
+// Así el token nunca viaja en claro a otra máquina.
+const base = resolveBase();
+if (!base) {
+  console.error('OBSERVE_URL no permitida: http solo hacia localhost/127.0.0.1/[::1]; para otro host usa https.');
+  process.exit(1);
+}
 const token = readToken(path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'hooks'));
 const headers = { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) };
 const session_id = 'demo-' + Math.random().toString(16).slice(2, 10);
