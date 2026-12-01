@@ -46,3 +46,12 @@ test('SEC-07: la CI escanea todo el historial con gitleaks fijado y el ruleset l
   assert.match(job, /sha256sum -c/);
   assert.ok(requiredChecks().includes('secrets'));
 });
+
+test('SEC-06: la imagen de Trivy va fijada por digest en un Dockerfile que vigila Dependabot', () => {
+  const ref = read('tools/ci/trivy/Dockerfile').match(/^FROM (\S+)/m)[1];
+  assert.match(ref, /^aquasec\/trivy:[\d.]+@sha256:[0-9a-f]{64}$/);
+  const ci = read('.github/workflows/ci.yml');
+  assert.doesNotMatch(ci, /aquasec\/trivy:/, 'la CI no repite la etiqueta mutable');
+  assert.match(ci, /tools\/ci\/trivy\/Dockerfile/);
+  assert.match(read('.github/dependabot.yml'), /directory: \/tools\/ci\/trivy/);
+});

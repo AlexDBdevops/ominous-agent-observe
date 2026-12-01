@@ -107,5 +107,8 @@ jobs:
         run: |
           # Imagen exportada en un tar: Trivy no necesita el socket de Docker
           docker save -o image.tar observe:ci
-          docker run --rm -v "$PWD/image.tar:/image.tar:ro" aquasec/trivy:0.75.0 image \
+          # Trivy fijado por digest en tools/ci/trivy/Dockerfile (lo actualiza Dependabot)
+          TRIVY_IMAGE=$(sed -n 's/^FROM //p' tools/ci/trivy/Dockerfile)
+          case "$TRIVY_IMAGE" in *@sha256:*) ;; *) echo "Trivy sin digest: $TRIVY_IMAGE" >&2; exit 1 ;; esac
+          docker run --rm -v "$PWD/image.tar:/image.tar:ro" "$TRIVY_IMAGE" image \
             --input /image.tar --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 --no-progress

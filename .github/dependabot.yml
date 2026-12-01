@@ -16,6 +16,10 @@ updates:
     ignore:
       - dependency-name: node
         update-types: [version-update:semver-major]
+  - package-ecosystem: docker       # imagen de Trivy del job docker de ci.yml
+    directory: /tools/ci/trivy
+    schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
   - package-ecosystem: pip          # zizmor
     directory: /tools/ci
     schedule: { interval: monthly }
