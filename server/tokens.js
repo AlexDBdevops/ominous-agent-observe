@@ -35,10 +35,16 @@ export function sanitizeTokens(body) {
   return { sessionId, byTool, totals };
 }
 
+// El hook manda tokens tras cada herramienta: tokens.json (todas las sesiones)
+// se guarda como mucho una vez cada SAVE_DELAY_MS, no en cada envío.
+const SAVE_DELAY_MS = 3000;
+
 export class TokenStore {
-  constructor({ dataDir = null } = {}) {
+  constructor({ dataDir = null, saveDelayMs = SAVE_DELAY_MS } = {}) {
     this.bySession = new Map(); // sessionId → { byTool, totals }
     this.file = dataDir ? path.join(dataDir, 'tokens.json') : null;
+    this.saveDelayMs = saveDelayMs;
+    this.timer = null;
     if (this.file && fs.existsSync(this.file)) {
       try {
         for (const [id, v] of Object.entries(JSON.parse(fs.readFileSync(this.file, 'utf8')))) {
@@ -59,7 +65,7 @@ export class TokenStore {
     const prev = this.bySession.get(sessionId);
     if (prev && totals.messages < prev.totals.messages) return false;
     this.bySession.set(sessionId, { byTool, totals });
-    this.save();
+    this.scheduleSave();
     return true;
   }
 
@@ -72,7 +78,28 @@ export class TokenStore {
   retain(sessionIds) {
     let changed = false;
     for (const id of this.bySession.keys()) if (!sessionIds.has(id)) { this.bySession.delete(id); changed = true; }
-    if (changed) this.save();
+    if (changed) this.scheduleSave();
+  }
+
+  /** Programa un guardado si no hay ya uno pendiente. */
+  scheduleSave() {
+    if (!this.file || this.timer) return;
+    this.timer = setTimeout(() => {
+      try {
+        this.flush();
+      } catch (err) {
+        console.error('no se pudo guardar tokens.json:', err.message);
+      }
+    }, this.saveDelayMs);
+    this.timer.unref();
+  }
+
+  /** Escribe ya lo pendiente (al cerrar el servidor). */
+  flush() {
+    if (!this.timer) return;
+    clearTimeout(this.timer);
+    this.timer = null;
+    this.save();
   }
 
   save() {

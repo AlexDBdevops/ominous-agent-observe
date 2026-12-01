@@ -143,6 +143,7 @@ test('el directorio de datos y sus ficheros solo los puede leer su dueño', { sk
     assert.equal(mode(path.join(dir, 'events.jsonl')), 0o600);
     const tokens = new TokenStore({ dataDir: dir });
     tokens.set({ sessionId: 's', byTool: {}, totals: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, messages: 1 } });
+    tokens.flush();
     assert.equal(mode(path.join(dir, 'tokens.json')), 0o600);
   } finally {
     process.umask(old);

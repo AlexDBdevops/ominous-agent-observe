@@ -128,12 +128,37 @@ test('TokenStore persiste por sesión y olvida las que ya no existen', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'observe-ts-'));
   try {
     const clean = sanitizeTokens({ session_id: 's', byTool: {}, totals: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, messages: 1 } });
-    new TokenStore({ dataDir: dir }).set(clean);
+    const first = new TokenStore({ dataDir: dir });
+    first.set(clean);
+    first.flush();
     const again = new TokenStore({ dataDir: dir });
     assert.equal(again.get('s').available, true);
     assert.equal(again.get('otra').available, false);
     again.retain(new Set());
+    again.flush();
     assert.equal(new TokenStore({ dataDir: dir }).get('s').available, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('TokenStore no reescribe tokens.json en cada set: lo guarda diferido (QA-07)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'observe-ts-'));
+  const file = path.join(dir, 'tokens.json');
+  const totals = (messages) => ({ input: 1, output: 2, cacheRead: 0, cacheWrite: 0, messages });
+  try {
+    const ts = new TokenStore({ dataDir: dir, saveDelayMs: 20 });
+    ts.set({ sessionId: 'a', byTool: {}, totals: totals(1) });
+    ts.set({ sessionId: 'b', byTool: {}, totals: totals(1) });
+    assert.equal(fs.existsSync(file), false, 'set() no escribe en el momento');
+    await new Promise((r) => setTimeout(r, 80));
+    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8'))).sort(), ['a', 'b'], 'una sola escritura con todo');
+    // flush() escribe lo pendiente al momento (lo usa el cierre del servidor).
+    const slow = new TokenStore({ dataDir: dir, saveDelayMs: 60000 });
+    slow.set({ sessionId: 'c', byTool: {}, totals: totals(1) });
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).c, undefined);
+    slow.flush();
+    assert.ok(JSON.parse(fs.readFileSync(file, 'utf8')).c);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

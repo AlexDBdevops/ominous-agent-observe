@@ -34,6 +34,12 @@ server.listen(PORT, HOST, () => {
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
+    // Lo que el guardado diferido aún no había escrito en tokens.json.
+    try {
+      tokens.flush();
+    } catch (err) {
+      console.error('no se pudo guardar tokens.json:', err.message);
+    }
     server.close(() => process.exit(0));
     server.closeAllConnections(); // corta los streams SSE abiertos
   });
