@@ -127,7 +127,7 @@ export function isSameOrigin(origin, hostHeader) {
   }
 }
 
-export function createApp(store, { tokens = null, extraHosts = [], detail = 'minimo', token = null, maxStreamClients = MAX_STREAM_CLIENTS } = {}) {
+export function createApp(store, { tokens = null, extraHosts = [], detail = 'minimo', token = null, maxStreamClients = MAX_STREAM_CLIENTS, pruneEveryMs = 3600e3 } = {}) {
   const tokenDigest = token ? digest(token) : null;
   const allowedHosts = [...LOCAL_HOSTS, ...extraHosts.map(hostname).filter(Boolean)];
   const tokensOf = (id) => (tokens ? tokens.get(id) : NO_TOKENS);
@@ -160,11 +160,17 @@ export function createApp(store, { tokens = null, extraHosts = [], detail = 'min
   const broadcast = (event, data) => send(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   store.subscribe((ev) => broadcast('hook', ev));
 
-  // Caducidad: cada hora se quitan los eventos (y sus tokens) más viejos que
-  // la retención configurada.
+  // Caducidad: cada hora se quitan los eventos más viejos que la retención
+  // configurada, y los tokens de toda sesión que ya no esté en el Store (por
+  // caducidad o porque el límite de eventos la desalojó).
   const prune = setInterval(() => {
-    if (store.prune() && tokens) tokens.retain(new Set(store.sessionIds()));
-  }, 3600e3);
+    try {
+      store.prune();
+    } catch (err) {
+      console.error('no se pudo podar los eventos:', err.message);
+    }
+    if (tokens) tokens.retain(new Set(store.sessionIds()));
+  }, pruneEveryMs);
   prune.unref();
 
   const keepAlive = setInterval(() => send(': ping\n\n'), 25000);

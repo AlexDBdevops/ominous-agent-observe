@@ -11,6 +11,8 @@ import { parseTranscript, sessionTokens } from '../hooks/observe-tokens.mjs';
 // El estado de la lectura incremental va a una carpeta de pruebas, no a la temporal real.
 process.env.OBSERVE_TOKENS_STATE = fs.mkdtempSync(path.join(os.tmpdir(), 'observe-state-'));
 import { sanitizeTokens, TokenStore } from '../server/tokens.js';
+import { Store } from '../server/store.js';
+import { createApp } from '../server/app.js';
 import { buildRows, formatTokens, inputTotal, newInput } from '../public/derive.js';
 
 const HOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'observe-tokens.mjs');
@@ -162,6 +164,32 @@ test('TokenStore no reescribe tokens.json en cada set: lo guarda diferido (QA-07
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('la poda periódica olvida los tokens de sesiones desalojadas por maxEvents, aunque prune() no borre nada o falle (QA-05)', async () => {
+  // Sin retención, prune() nunca borra nada: antes los tokens no se podaban nunca.
+  const store = new Store({ maxEvents: 2, retentionDays: 0 });
+  const tokens = new TokenStore();
+  const ev = (sessionId) => ({ ts: Date.now(), sessionId, agentId: sessionId, hookName: 'Stop', payload: {} });
+  store.insert(ev('vieja'));
+  tokens.set({ sessionId: 'vieja', byTool: {}, totals: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, messages: 1 } });
+  store.insert(ev('a'));
+  store.insert(ev('b'));
+  assert.equal(store.sessionIds().includes('vieja'), false, 'la sesión ya no está en el Store');
+  let calls = 0;
+  store.prune = () => { calls++; throw new Error('disco lleno'); };
+  const errors = [];
+  const origError = console.error;
+  console.error = (...args) => errors.push(args);
+  try {
+    createApp(store, { tokens, pruneEveryMs: 10 });
+    await new Promise((r) => setTimeout(r, 60));
+  } finally {
+    console.error = origError;
+  }
+  assert.ok(calls > 0, 'se intentó podar');
+  assert.ok(errors.length > 0, 'el fallo de prune() se registra y no tumba el proceso');
+  assert.equal(tokens.get('vieja').available, false);
 });
 
 test('buildRows pone los tokens en la fila por tool_use_id', () => {
