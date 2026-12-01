@@ -37,7 +37,7 @@ const TOOL_HOOKS = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure']);
 // plano. Siguen sin canal de control: el script no escribe en stdout y sale con 0.
 export const SYNC_EVENT_HOOKS = new Set(['SessionEnd', 'Stop', 'SubagentStop']);
 export const SYNC_TIMEOUT = 5;
-export const SCRIPT_NAME = 'ominous-observe-tokens.mjs';
+export const TOKENS_SCRIPT_NAME = 'ominous-observe-tokens.mjs';
 export const EVENTS_SCRIPT_NAME = 'ominous-observe-events.mjs';
 // Lo que comparten los dos hooks; va con este mismo nombre porque lo importan.
 export const COMMON_SCRIPT_NAME = 'ominous-observe-common.mjs';
@@ -54,12 +54,12 @@ const isLoopbackUrl = (u) => {
 const isOldHttpFor = (url) => (h) => h?.type === 'http' && typeof h.url === 'string' && /\/api\/hooks$/.test(h.url)
   && (isLoopbackUrl(h.url) || (typeof url === 'string' && h.url === url.replace(/\/$/, '') + '/api/hooks'));
 const isCommandFor = (name) => (h) => h?.type === 'command' && typeof h.command === 'string' && h.command.includes(name);
-const isTokensCommand = isCommandFor(SCRIPT_NAME);
+const isTokensCommand = isCommandFor(TOKENS_SCRIPT_NAME);
 const isEventsCommand = isCommandFor(EVENTS_SCRIPT_NAME);
 const kindFor = (url) => { const isOldHttp = isOldHttpFor(url); return (h) => (isOldHttp(h) ? 'eventos (http)' : isEventsCommand(h) ? 'eventos (command)' : isTokensCommand(h) ? 'tokens (command)' : null); };
 
 /** Comando de un hook (barras normales: vale en bash y en Windows). */
-export const tokenCommand = (scriptPath, url) => `node "${scriptPath.replace(/\\/g, '/')}" ${url}`;
+export const hookCommand = (file, url) => `node "${file.replace(/\\/g, '/')}" ${url}`;
 
 /** Quita de `out.hooks` los hooks que cumplan `match` (y los grupos o eventos que queden vacíos). */
 function removeWhere(out, match, label, list) {
@@ -85,7 +85,7 @@ function removeWhere(out, match, label, list) {
  * es de una versión anterior, lo pone al día en su sitio. Los hooks http
  * antiguos se quitan.
  */
-export function installHooks(settings, { url, scriptPath, eventsPath }) {
+export function installHooks(settings, { url, tokensPath, eventsPath }) {
   const out = structuredClone(settings ?? {});
   out.hooks ??= {};
   const added = [];
@@ -110,11 +110,11 @@ export function installHooks(settings, { url, scriptPath, eventsPath }) {
   for (const ev of EVENT_HOOKS) {
     const sync = SYNC_EVENT_HOOKS.has(ev);
     const hook = sync
-      ? { type: 'command', command: tokenCommand(eventsPath, url), timeout: SYNC_TIMEOUT }
-      : { type: 'command', command: tokenCommand(eventsPath, url), async: true };
+      ? { type: 'command', command: hookCommand(eventsPath, url), timeout: SYNC_TIMEOUT }
+      : { type: 'command', command: hookCommand(eventsPath, url), async: true };
     ensure(ev, hook, isEventsCommand, sync ? 'eventos (command)' : 'eventos (command, async)');
   }
-  for (const ev of TOKEN_HOOKS) ensure(ev, { type: 'command', command: tokenCommand(scriptPath, url), async: true }, isTokensCommand, 'tokens (command, async)');
+  for (const ev of TOKEN_HOOKS) ensure(ev, { type: 'command', command: hookCommand(tokensPath, url), async: true }, isTokensCommand, 'tokens (command, async)');
   return { settings: out, added };
 }
 
@@ -156,7 +156,7 @@ function main() {
   const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
   const settingsFile = path.join(configDir, 'settings.json');
   const hooksDir = path.join(configDir, 'hooks');
-  const scriptPath = path.join(hooksDir, SCRIPT_NAME);
+  const tokensPath = path.join(hooksDir, TOKENS_SCRIPT_NAME);
   const eventsPath = path.join(hooksDir, EVENTS_SCRIPT_NAME);
   const commonPath = path.join(hooksDir, COMMON_SCRIPT_NAME);
   const tokenFile = path.join(hooksDir, TOKEN_FILE);
@@ -178,7 +178,7 @@ function main() {
     }
   }
 
-  const result = action === 'install' ? installHooks(settings, { url, scriptPath, eventsPath }) : uninstallHooks(settings, { url });
+  const result = action === 'install' ? installHooks(settings, { url, tokensPath, eventsPath }) : uninstallHooks(settings, { url });
   const changes = action === 'install' ? result.added : result.removed;
   console.log(`${settingsFile}`);
   console.log(changes.length ? changes.map((c) => `  ${/quitado$/.test(c) || action !== 'install' ? '-' : '+'} ${c}`).join('\n') : '  (sin cambios: ya estaba así)');
@@ -191,14 +191,14 @@ function main() {
     fs.mkdirSync(hooksDir, { recursive: true });
     fs.copyFileSync(source(COMMON_SCRIPT_NAME), commonPath);
     fs.copyFileSync(source('observe-events.mjs'), eventsPath);
-    fs.copyFileSync(source('observe-tokens.mjs'), scriptPath);
+    fs.copyFileSync(source('observe-tokens.mjs'), tokensPath);
     console.log(`  scripts de eventos y tokens → ${hooksDir}`);
     if (token !== null) {
       fs.writeFileSync(tokenFile, token + '\n', { mode: 0o600 });
       fs.chmodSync(tokenFile, 0o600);
     }
   } else {
-    for (const f of [eventsPath, scriptPath, commonPath, tokenFile]) {
+    for (const f of [eventsPath, tokensPath, commonPath, tokenFile]) {
       try {
         fs.unlinkSync(f);
         console.log(`  borrado ${f}`);

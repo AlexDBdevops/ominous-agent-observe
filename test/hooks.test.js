@@ -6,12 +6,12 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { installHooks, uninstallHooks, isAllowedUrl, isLoopbackHost, EVENT_HOOKS, TOKEN_HOOKS, SYNC_EVENT_HOOKS, SYNC_TIMEOUT, SCRIPT_NAME, EVENTS_SCRIPT_NAME, COMMON_SCRIPT_NAME } from '../scripts/hooks.mjs';
+import { installHooks, uninstallHooks, isAllowedUrl, isLoopbackHost, EVENT_HOOKS, TOKEN_HOOKS, SYNC_EVENT_HOOKS, SYNC_TIMEOUT, TOKENS_SCRIPT_NAME, EVENTS_SCRIPT_NAME, COMMON_SCRIPT_NAME } from '../scripts/hooks.mjs';
 
 const url = 'http://127.0.0.1:4982';
-const scriptPath = '/home/u/.claude/hooks/' + SCRIPT_NAME;
+const tokensPath = '/home/u/.claude/hooks/' + TOKENS_SCRIPT_NAME;
 const eventsPath = '/home/u/.claude/hooks/' + EVENTS_SCRIPT_NAME;
-const opts = { url, scriptPath, eventsPath };
+const opts = { url, tokensPath, eventsPath };
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'hooks.mjs');
 const EVENTS_HOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'observe-events.mjs');
 const TOKENS_HOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'observe-tokens.mjs');
@@ -57,9 +57,9 @@ test('install añade eventos y tokens sin tocar lo demás ni duplicar', () => {
     assert.deepEqual(evs[0], expected, ev);
   }
   for (const ev of TOKEN_HOOKS) {
-    const tok = settings.hooks[ev].flatMap((g) => g.hooks).filter((h) => h.type === 'command' && h.command.includes(SCRIPT_NAME));
+    const tok = settings.hooks[ev].flatMap((g) => g.hooks).filter((h) => h.type === 'command' && h.command.includes(TOKENS_SCRIPT_NAME));
     assert.equal(tok.length, 1, `un solo hook de tokens en ${ev}`);
-    assert.deepEqual(tok[0], { type: 'command', command: `node "${scriptPath}" ${url}`, async: true });
+    assert.deepEqual(tok[0], { type: 'command', command: `node "${tokensPath}" ${url}`, async: true });
   }
   assert.ok(added.includes('Stop: eventos (http) antiguo, quitado'), 'migra el hook http de una instalación anterior');
   assert.equal(settings.hooks.PreToolUse.at(-1).matcher, '*');
@@ -89,12 +89,12 @@ test('uninstall quita también los hooks http de versiones anteriores', () => {
 test('install pone al día el hook de tokens de una versión anterior sin duplicarlo', () => {
   const old = { hooks: { Stop: [{ hooks: [
     { type: 'http', url: url + '/api/hooks', timeout: 2 },
-    { type: 'command', command: `node "${scriptPath}" ${url}`, timeout: 10 },
+    { type: 'command', command: `node "${tokensPath}" ${url}`, timeout: 10 },
   ] }] } };
   const { settings, added } = installHooks(old, opts);
   const stop = settings.hooks.Stop.flatMap((g) => g.hooks);
   assert.equal(stop.length, 2, 'el http antiguo se cambia por el de eventos');
-  const tok = stop.find((h) => h.command?.includes(SCRIPT_NAME));
+  const tok = stop.find((h) => h.command?.includes(TOKENS_SCRIPT_NAME));
   assert.equal(tok.async, true);
   assert.equal(tok.timeout, undefined);
   assert.ok(added.includes('Stop: tokens (command, async), actualizado'));
@@ -186,11 +186,11 @@ test('el comando instala con copia de seguridad y desinstala, sin tocar el ~/.cl
     execFileSync(process.execPath, [SCRIPT, 'install', '--token', 'abc'], { env });
     const after = JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8'));
     assert.ok(after.hooks.SubagentStop);
-    assert.ok(fs.existsSync(path.join(dir, 'hooks', SCRIPT_NAME)), 'copia el script de tokens');
+    assert.ok(fs.existsSync(path.join(dir, 'hooks', TOKENS_SCRIPT_NAME)), 'copia el script de tokens');
     assert.ok(fs.existsSync(path.join(dir, 'hooks', EVENTS_SCRIPT_NAME)), 'copia el script de eventos');
     // QA-14: los dos hooks importan el módulo común; sin él no arrancarían.
     assert.ok(fs.existsSync(path.join(dir, 'hooks', COMMON_SCRIPT_NAME)), 'copia el módulo común');
-    for (const f of [EVENTS_SCRIPT_NAME, SCRIPT_NAME]) {
+    for (const f of [EVENTS_SCRIPT_NAME, TOKENS_SCRIPT_NAME]) {
       execFileSync(process.execPath, ['-e', `import(${JSON.stringify(pathToFileURL(path.join(dir, 'hooks', f)).href)})`]);
     }
     assert.equal(fs.readFileSync(path.join(dir, 'hooks', '.observe-token'), 'utf8').trim(), 'abc');
@@ -212,7 +212,7 @@ test('el comando instala con copia de seguridad y desinstala, sin tocar el ~/.cl
     assert.ok(!fs.existsSync(path.join(dir, 'hooks', COMMON_SCRIPT_NAME)));
     assert.ok(!fs.existsSync(path.join(dir, 'hooks', '.observe-token')));
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8')), { model: 'opus', hooks: { PreToolUse: existing.hooks.PreToolUse } });
-    assert.ok(!fs.existsSync(path.join(dir, 'hooks', SCRIPT_NAME)));
+    assert.ok(!fs.existsSync(path.join(dir, 'hooks', TOKENS_SCRIPT_NAME)));
     assert.equal(fs.readdirSync(dir).filter((f) => f.startsWith('settings.json.bak-')).length, 2, 'cada cambio deja su copia, sin pisar la anterior');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
