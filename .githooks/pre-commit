@@ -1,0 +1,8 @@
+#!/bin/sh
+# Busca secretos en lo que vas a commitear. Se activa con: git config core.hooksPath .githooks
+# Sin gitleaks avisa y deja pasar el commit: el job secrets de la CI vuelve a escanear.
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "pre-commit: gitleaks no está instalado; se omite el escaneo de secretos (https://github.com/gitleaks/gitleaks#installing)" >&2
+  exit 0
+fi
+exec gitleaks git --staged --redact --exit-code 1 --no-banner

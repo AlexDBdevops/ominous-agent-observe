@@ -10,7 +10,7 @@ Gracias por el interés. El proyecto es pequeño a propósito: Node con la libre
    npm test
    docker compose build
    ```
-3. La CI repite los tests en Node 22 y 24, audita los workflows con zizmor, arranca la imagen con una prueba de humo y la escanea con Trivy. Los tres checks (`test`, `audit`, `docker`) tienen que salir en verde.
+3. La CI repite los tests en Node 22 y 24, audita los workflows con zizmor, busca secretos con gitleaks, arranca la imagen con una prueba de humo y la escanea con Trivy. Los cuatro checks (`test`, `audit`, `secrets`, `docker`) tienen que salir en verde. Con `git config core.hooksPath .githooks`, gitleaks revisa también cada commit en local.
 
 ## Criterios
 
