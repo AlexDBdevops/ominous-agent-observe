@@ -1,4 +1,4 @@
-import { COLORS, NO_TOKENS, rowColor, buildRows, buildLanes, packDots, summarizeSession, layoutTree, formatDuration, formatTokens, inputTotal, newInput, mergeEvents } from './derive.js';
+import { COLORS, NO_TOKENS, rowColor, buildRows, buildLanes, packDots, summarizeSession, layoutTree, formatDuration, formatTokens, inputTotal, newInput, mergeEvents, throttle } from './derive.js';
 
 // Iconos lucide de la maqueta (rocket, file-text, zap, wrench, book-open, file-pen).
 const ICONS = {
@@ -547,7 +547,9 @@ window.addEventListener('hashchange', fromLocation);
 window.addEventListener('popstate', fromLocation);
 
 // ---------- Vivo ----------
-let sessionsTimer = null;
+// Lista de sesiones tras cada evento: una petición cada 300 ms como mucho,
+// sin que la actividad continua la retrase indefinidamente.
+const refreshSessionsSoon = throttle(() => refreshSessions().catch(console.error), 300);
 function connect() {
   const es = new EventSource('/api/stream');
   es.addEventListener('hook', (msg) => {
@@ -561,8 +563,7 @@ function connect() {
         scheduleRender();
       }
     }
-    clearTimeout(sessionsTimer);
-    sessionsTimer = setTimeout(() => refreshSessions().catch(console.error), 300);
+    refreshSessionsSoon();
   });
   es.addEventListener('tokens', (msg) => {
     const { sessionId } = JSON.parse(msg.data);

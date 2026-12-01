@@ -1,6 +1,6 @@
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildRows, buildLanes, packDots, subcommand, classifyTool, summarizeSession, layoutTree, formatDuration, formatTokens, mergeEvents } from '../public/derive.js';
+import { buildRows, buildLanes, packDots, subcommand, classifyTool, summarizeSession, layoutTree, formatDuration, formatTokens, mergeEvents, throttle } from '../public/derive.js';
 
 let id = 0;
 const ev = (ts, hookName, payload = {}) => ({ id: ++id, ts, sessionId: 's1', agentId: 's1', hookName, cwd: '/p/demo', payload });
@@ -236,4 +236,27 @@ test('QA-10: tras reiniciar sin dataDir, los eventos viejos no tapan los nuevos 
   const merged = mergeEvents([], liveAfter);
   assert.deepEqual(merged.map((e) => e.hookName), ['nuevo1', 'nuevo2']);
   assert.ok(!merged.some((e) => before.includes(e)));
+});
+
+test('QA-06/QA-19: con eventos cada 100 ms durante 5 s la petición se hace igualmente', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    let calls = 0;
+    const kick = throttle(() => { calls++; }, 300);
+    for (let t = 0; t < 5000; t += 100) { kick(); mock.timers.tick(100); }
+    assert.ok(calls >= 10, `solo ${calls} peticiones en 5 s`);
+    mock.timers.tick(300);
+    const after = calls;
+    mock.timers.tick(1000);
+    assert.equal(calls, after, 'sin eventos no se vuelve a pedir');
+    // Un solo evento: una sola petición, 300 ms después (flanco final).
+    calls = 0;
+    kick();
+    mock.timers.tick(299);
+    assert.equal(calls, 0);
+    mock.timers.tick(1);
+    assert.equal(calls, 1);
+  } finally {
+    mock.timers.reset();
+  }
 });

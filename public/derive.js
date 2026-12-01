@@ -125,6 +125,19 @@ export function formatDuration(ms) {
 }
 
 /**
+ * Throttle con flanco final: la primera llamada programa `fn` a los `wait` ms
+ * y las siguientes no lo retrasan. Con eventos seguidos, `fn` se ejecuta como
+ * mucho una vez cada `wait` ms, pero nunca deja de ejecutarse.
+ */
+export function throttle(fn, wait) {
+  let timer = null;
+  return () => {
+    if (timer) return;
+    timer = setTimeout(() => { timer = null; fn(); }, wait);
+  };
+}
+
+/**
  * Eventos de la sesión abierta: la instantánea recién pedida manda y se le
  * añade lo recibido en vivo desde que se pidió, sin repetir ningún id. Lo que
  * la vista tuviera antes no entra: tras un reinicio del servidor los id
