@@ -1,4 +1,4 @@
-import { COLORS, NO_TOKENS, rowColor, buildRows, buildLanes, packDots, summarizeSession, layoutTree, formatDuration, formatTokens, inputTotal, newInput, mergeEvents, throttle } from './derive.js';
+import { COLORS, NO_TOKENS, rowColor, buildRows, buildLanes, packDots, summarizeSession, layoutTree, formatDuration, formatTokens, inputTotal, newInput, mergeEvents, throttle, sortEvents, insertEvent, diffKeyed } from './derive.js';
 
 // Iconos lucide de la maqueta (rocket, file-text, zap, wrench, book-open, file-pen).
 const ICONS = {
@@ -9,8 +9,12 @@ const ICONS = {
   book: '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
   pen: '<path d="M12.5 22H18a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v9.5"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M13.4 15.6a1 1 0 1 0-3-3l-5 5a2 2 0 0 0-.5.85l-.84 2.87a.5.5 0 0 0 .62.62l2.87-.84a2 2 0 0 0 .85-.5z"/>',
 };
+// Los trazos van una sola vez en un sprite; cada icono los reutiliza con <use>
+// (filas y actividad pintan miles de iconos en sesiones largas).
+document.body.insertAdjacentHTML('afterbegin', `<svg width="0" height="0" style="position:absolute" aria-hidden="true">${
+  Object.entries(ICONS).map(([k, paths]) => `<symbol id="icon-${k}" viewBox="0 0 24 24">${paths}</symbol>`).join('')}</svg>`);
 const icon = (name, size, sw) =>
-  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] ?? ICONS.wrench}</svg>`;
+  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#icon-${ICONS[name] ? name : 'wrench'}"/></svg>`;
 
 const RANGES = [['1m', 60e3], ['5m', 300e3], ['10m', 600e3], ['60m', 3600e3], ['3h', 10800e3], ['24h', 86400e3]];
 const FILTERS = [
@@ -60,7 +64,20 @@ function save(k, v) { try { localStorage.setItem('observe.' + k, v); } catch {} 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const now = () => Date.now() + state.serverOffset;
-const hhmmss = (ts) => new Date(ts).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+// Un solo formateador (toLocaleTimeString crea uno en cada fila) y la hora de
+// cada segundo ya formateada: cada render vuelve a generar el html de las filas.
+const timeFmt = new Intl.DateTimeFormat('es-ES', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+const timeCache = new Map();
+function hhmmss(ts) {
+  const sec = Math.floor(ts / 1000);
+  let text = timeCache.get(sec);
+  if (text === undefined) {
+    if (timeCache.size > 50000) timeCache.clear();
+    text = timeFmt.format(sec * 1000);
+    timeCache.set(sec, text);
+  }
+  return text;
+}
 
 // El servidor exige OBSERVE_TOKEN y este navegador no lo tiene: se explica
 // cómo entrar en vez de enseñar una vista vacía.
@@ -95,7 +112,9 @@ async function refreshSessions() {
     await select(fromHash, false);
     return;
   }
-  if (state.selected) renderSidebar(); else render();
+  renderSidebar();
+  // Con una sesión abierta solo cambian su cabecera y el contador de vigilancia.
+  if (state.selected) { state.summary = sessionSummary(); renderHeader(); } else render();
 }
 
 async function select(id, manual = true) {
@@ -104,6 +123,7 @@ async function select(id, manual = true) {
   state.agent = null;
   state.open.clear();
   state.events = [];
+  renderSidebar();
   await loadEvents(id);
 }
 
@@ -133,7 +153,8 @@ async function loadEvents(id) {
     // Si la petición falla por otra causa (red, 5xx, 401) se conserva lo que
     // ya había: no se vacía la vista por un corte breve.
     const unknown = error?.status === 404;
-    state.events = data || unknown ? mergeEvents(data?.events ?? [], live) : mergeEvents(state.events, live);
+    // Se ordenan aquí una vez; lo que llega en vivo se inserta en su sitio.
+    state.events = sortEvents(data || unknown ? mergeEvents(data?.events ?? [], live) : mergeEvents(state.events, live));
     if (data) state.tokens = data.tokens ?? NO_TOKENS;
     render();
   }
@@ -147,6 +168,7 @@ function goHome(push = true) {
   state.tokens = NO_TOKENS;
   state.summary = null;
   state.hasRunning = false;
+  renderSidebar();
   render();
 }
 
@@ -210,14 +232,34 @@ function visibleRows(all, end) {
   return { inRange, shown, end, span };
 }
 
+// Resumen de la sesión abierta: título, proyecto y ruta los calcula el
+// servidor (/api/sessions); recuento y tiempos salen de los eventos ya
+// ordenados. Solo si el servidor no la conoce se resume aquí.
+function sessionSummary() {
+  if (!state.selected) return null;
+  const ev = state.events;
+  const info = state.sessions.find((s) => s.id === state.selected) ?? summarizeSession(state.selected, ev);
+  return { ...info, count: ev.length, firstTs: ev[0]?.ts ?? 0, lastTs: ev[ev.length - 1]?.ts ?? 0 };
+}
+
+function renderHeader() {
+  const summary = state.summary;
+  $('path').textContent = summary ? `${summary.project} / ${summary.cwd}` : '';
+  $('title').textContent = summary ? summary.title : 'Esperando eventos…';
+  $('hash').hidden = !summary;
+  $('hash').textContent = summary?.hash ?? '';
+  renderWatching();
+}
+
+// La barra lateral no se repinta aquí: solo cambia con la lista de sesiones
+// (refreshSessions), al elegir sesión o volver a la portada, y cada 15 s.
 function render() {
-  renderSidebar();
   const home = !state.selected;
   $('main').classList.toggle('is-home', home);
   $('home').hidden = !home;
   if (home) return renderHome();
-  const summary = state.selected ? summarizeSession(state.selected, state.events) : null;
-  const all = buildRows(state.events, { now: now(), tokens: state.tokens.byTool });
+  const summary = sessionSummary();
+  const all = buildRows(state.events, { now: now(), tokens: state.tokens.byTool, sorted: true });
   const running = all.filter((r) => r.running);
   state.hasRunning = running.length > 0;
   // Con algo en curso la ventana acaba "ahora"; si no, en el último evento.
@@ -225,17 +267,13 @@ function render() {
   const { inRange, shown, span } = visibleRows(all, end);
 
   // Cabecera
-  $('path').textContent = summary ? `${summary.project} / ${summary.cwd}` : '';
-  $('title').textContent = summary ? summary.title : 'Esperando eventos…';
-  $('hash').hidden = !summary;
-  $('hash').textContent = summary?.hash ?? '';
-  renderWatching();
+  state.summary = summary;
+  renderHeader();
   $('ranges').innerHTML = RANGES.map(([l]) => `<button class="${l === state.range ? 'on' : ''}" data-range="${l}">${l}</button>`).join('');
 
   // Resumen
   const errors = all.filter((r) => r.error).length;
   $('st-events').innerHTML = `${shown.length} <small>/ ${state.events.length} brutos</small>`;
-  state.summary = summary;
   renderDuration();
   $('st-err').textContent = errors;
   $('st-err').classList.toggle('bad', errors > 0);
@@ -265,7 +303,7 @@ function render() {
 
   // Tabla
   const maxDur = shown.reduce((m, r) => (!r.running && r.durationMs > m ? r.durationMs : m), 1);
-  $('rows').innerHTML = shown.map((r) => rowHtml(r, maxDur)).join('');
+  renderRows(shown, maxDur);
   const empty = $('empty');
   empty.hidden = shown.length > 0;
   if (!shown.length) {
@@ -366,8 +404,13 @@ function renderActivity() {
   const xOf = (ts) => PAD + ((ts - a.tlStart) / a.tlSpan) * (trackW - 2 * PAD);
   const grid = [0, 1 / 3, 2 / 3, 1].map((f) => `<span class="grid-line" style="left:${(PAD + f * (trackW - 2 * PAD)).toFixed(1)}px"></span>`).join('');
 
-  const lanes = buildLanes(state.selected, state.events).map((lane) => {
-    const rows = a.inRange.filter((r) => r.agentId === lane.id);
+  const byAgent = new Map();
+  for (const r of a.inRange) {
+    if (!byAgent.has(r.agentId)) byAgent.set(r.agentId, []);
+    byAgent.get(r.agentId).push(r);
+  }
+  const lanes = buildLanes(state.selected, state.events, { sorted: true }).map((lane) => {
+    const rows = byAgent.get(lane.id) ?? [];
     const xs = rows.map((r) => xOf(r.ts));
     return { lane, rows, xs, pack: packDots(xs, DOT + 2) };
   });
@@ -486,6 +529,41 @@ async function refreshTokens(id) {
   } catch (err) { console.error(err); }
 }
 
+// Filas ya pintadas (id → html y id → nodo). Solo se rehacen las nuevas y las
+// que cambian (un Pre que recibe su Post, otra pestaña abierta…); el resto
+// conserva su nodo, y con él la selección de texto y el scroll de su <pre>.
+const paintedHtml = new Map();
+const paintedEl = new Map();
+
+function renderRows(shown, maxDur) {
+  const box = $('rows');
+  const next = shown.map((r) => [r.id, rowHtml(r, maxDur)]);
+  const { changed, removed } = diffKeyed(paintedHtml, next);
+  for (const id of removed) {
+    paintedEl.get(id).remove();
+    paintedEl.delete(id);
+    paintedHtml.delete(id);
+  }
+  if (changed.length) {
+    const html = new Map(next);
+    const tpl = document.createElement('template');
+    tpl.innerHTML = changed.map((id) => html.get(id)).join('');
+    const els = [...tpl.content.children];
+    changed.forEach((id, i) => {
+      paintedEl.get(id)?.remove();
+      paintedEl.set(id, els[i]);
+      paintedHtml.set(id, html.get(id));
+    });
+  }
+  // Orden de la tabla: solo se mueven los nodos que no están en su sitio.
+  let cursor = box.firstElementChild;
+  for (const [id] of next) {
+    const el = paintedEl.get(id);
+    if (el === cursor) cursor = cursor.nextElementSibling;
+    else box.insertBefore(el, cursor);
+  }
+}
+
 function rowHtml(r, maxDur) {
   const color = COLORS[r.kind];
   const tab = state.open.get(r.id);
@@ -558,13 +636,10 @@ function connect() {
   es.addEventListener('hook', (msg) => {
     const ev = JSON.parse(msg.data);
     // Con una instantánea pendiente se guarda aparte y se fusiona al llegar;
-    // si no, se añade sin repetir id (dentro de un mismo proceso son estables).
+    // si no, se inserta en su sitio sin repetir id (dentro de un mismo proceso son estables).
     if (ev.sessionId === state.selected) {
       if (pendingLive) pendingLive.push(ev);
-      else if (!state.events.some((e) => e.id === ev.id)) {
-        state.events.push(ev);
-        scheduleRender();
-      }
+      else if (insertEvent(state.events, ev)) scheduleRender();
     }
     refreshSessionsSoon();
   });
@@ -598,7 +673,7 @@ function scheduleRender() {
 let ticks = 0;
 setInterval(() => {
   ticks++;
-  if (ticks % 15 === 0) render();
+  if (ticks % 15 === 0) { renderSidebar(); render(); }
   else if (state.hasRunning) renderDuration();
 }, 1000);
 

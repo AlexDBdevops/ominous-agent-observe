@@ -1,6 +1,6 @@
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildRows, buildLanes, packDots, subcommand, classifyTool, summarizeSession, layoutTree, formatDuration, formatTokens, mergeEvents, throttle } from '../public/derive.js';
+import { buildRows, buildLanes, packDots, subcommand, classifyTool, summarizeSession, layoutTree, formatDuration, formatTokens, mergeEvents, throttle, sortEvents, insertEvent, diffKeyed } from '../public/derive.js';
 
 let id = 0;
 const ev = (ts, hookName, payload = {}) => ({ id: ++id, ts, sessionId: 's1', agentId: 's1', hookName, cwd: '/p/demo', payload });
@@ -259,4 +259,69 @@ test('QA-06/QA-19: con eventos cada 100 ms durante 5 s la petición se hace igua
   } finally {
     mock.timers.reset();
   }
+});
+
+// Sesión sintética larga: herramientas Bash, Read y Edit con su Pre y su Post,
+// un prompt cada 20 herramientas y algún subagente.
+function longSession(tools) {
+  const out = [];
+  let n = 0, ts = 1_000_000;
+  const push = (hookName, payload = {}, agentId = 's1') => out.push({ id: ++n, ts: ts += 50, sessionId: 's1', agentId, hookName, cwd: '/p/demo', payload });
+  push('SessionStart', { source: 'startup' });
+  for (let k = 0; k < tools; k++) {
+    if (k % 20 === 0) push('UserPromptSubmit', { prompt: `paso ${k}` });
+    const name = ['Bash', 'Read', 'Edit'][k % 3];
+    const agent = k % 7 === 0 ? 'sub' + (k % 3) : 's1';
+    push('PreToolUse', { tool_name: name, tool_use_id: 'u' + k, tool_input: { command: 'git status', file_path: `/p/demo/f${k}.js` } }, agent);
+    push('PostToolUse', { tool_name: name, tool_use_id: 'u' + k, tool_response: { stdout: 'ok', stderr: '' } }, agent);
+  }
+  return out;
+}
+
+test('QA-03: insertEvent deja los eventos ordenados por ts e id y no repite', () => {
+  const events = sortEvents([at(3, 'c'), at(1, 'a')].map((e) => ({ ...e, ts: e.id * 10 })));
+  assert.deepEqual(events.map((e) => e.id), [1, 3]);
+  assert.equal(insertEvent(events, { id: 4, ts: 40 }), true); // en orden: al final
+  assert.equal(insertEvent(events, { id: 2, ts: 20 }), true); // llega tarde: en su sitio
+  assert.equal(insertEvent(events, { id: 5, ts: 20 }), true); // mismo ts: detrás por id
+  assert.equal(insertEvent(events, { id: 3, ts: 30 }), false); // ya estaba
+  assert.deepEqual(events.map((e) => e.id), [1, 2, 5, 3, 4]);
+});
+
+test('QA-03: con { sorted: true } buildRows y buildLanes no vuelven a ordenar', () => {
+  const events = longSession(300);
+  const shuffled = [...events].reverse();
+  const opts = { now: 1e12, tokens: null };
+  // Mismo resultado que ordenando ellas mismas…
+  assert.deepEqual(buildRows(sortEvents(shuffled), { ...opts, sorted: true }), buildRows(shuffled, opts));
+  assert.deepEqual(buildLanes('s1', sortEvents(shuffled), { sorted: true }), buildLanes('s1', shuffled));
+  // …y respetan el orden recibido: no hay una segunda ordenación.
+  const rev = buildRows(shuffled, { ...opts, sorted: true });
+  assert.ok(rev[0].ts > rev[rev.length - 1].ts);
+});
+
+test('QA-03: en una sesión de miles de eventos, uno nuevo solo cambia su fila', (t) => {
+  const events = longSession(5000); // 10 251 eventos, 5001 filas
+  assert.ok(events.length > 10_000);
+  const keyed = (evs) => buildRows(evs, { now: 1e12, sorted: true }).map((r) => [r.id, JSON.stringify(r)]);
+  const painted = new Map(keyed(events));
+
+  // Llega el Pre de una herramienta nueva: una fila nueva y nada más.
+  const last = events[events.length - 1];
+  insertEvent(events, { id: last.id + 1, ts: last.ts + 50, sessionId: 's1', agentId: 's1', hookName: 'PreToolUse', cwd: '/p/demo', payload: { tool_name: 'Bash', tool_use_id: 'nuevo', tool_input: { command: 'npm test' } } });
+  let next = keyed(events);
+  let d = diffKeyed(painted, next);
+  assert.deepEqual(d, { changed: [last.id + 1], removed: [] });
+  for (const [id, html] of next) painted.set(id, html);
+
+  // Llega su Post: solo cambia esa misma fila.
+  insertEvent(events, { id: last.id + 2, ts: last.ts + 900, sessionId: 's1', agentId: 's1', hookName: 'PostToolUse', cwd: '/p/demo', payload: { tool_name: 'Bash', tool_use_id: 'nuevo', tool_response: { stdout: 'ok' } } });
+  next = keyed(events);
+  d = diffKeyed(painted, next);
+  assert.deepEqual(d, { changed: [last.id + 1], removed: [] });
+
+  // Una fila que deja de pintarse (filtro, rango) se quita.
+  d = diffKeyed(painted, next.slice(1));
+  assert.deepEqual(d.removed, [next[0][0]]);
+  t.diagnostic(`${events.length} eventos, ${next.length} filas: 1 fila repintada por evento (antes, todas)`);
 });

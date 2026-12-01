@@ -150,14 +150,52 @@ export function mergeEvents(snapshot, live) {
   return out;
 }
 
+/** Orden de los eventos de una sesión: por ts y, si coincide, por id (llegada). */
+export const byTime = (a, b) => a.ts - b.ts || a.id - b.id;
+
+/** Copia ordenada con byTime: la vista ordena una sola vez al cargar la sesión. */
+export const sortEvents = (events) => [...events].sort(byTime);
+
+/**
+ * Mete `ev` en su sitio en `events`, ya ordenados con byTime. Casi siempre
+ * llegan en orden, así que se busca desde el final. Devuelve false si ya
+ * estaba (mismo id y ts: es el mismo evento).
+ */
+export function insertEvent(events, ev) {
+  let i = events.length;
+  while (i > 0 && byTime(events[i - 1], ev) > 0) i--;
+  const prev = events[i - 1];
+  if (prev && prev.id === ev.id && prev.ts === ev.ts) return false;
+  events.splice(i, 0, ev);
+  return true;
+}
+
+/**
+ * Filas que hay que repintar: compara lo ya pintado (Map id → html) con lo
+ * nuevo ([id, html] en orden). changed: id nuevos o con otro html, en el orden
+ * de `next`; removed: id que ya no se pintan.
+ */
+export function diffKeyed(prev, next) {
+  const changed = [];
+  const keep = new Set();
+  for (const [id, html] of next) {
+    keep.add(id);
+    if (prev.get(id) !== html) changed.push(id);
+  }
+  const removed = [];
+  for (const id of prev.keys()) if (!keep.has(id)) removed.push(id);
+  return { changed, removed };
+}
+
 /**
  * Filas de la tabla a partir de los eventos crudos de una sesión.
  * Los PreToolUse/PostToolUse se emparejan por tool_use_id (o, si falta, por
  * orden y nombre de herramienta). Sin fin real, la duración se estima con el
- * siguiente evento.
+ * siguiente evento. Con `sorted: true` se fía de que `events` ya viene
+ * ordenado con byTime y no hace otra copia ordenada.
  */
-export function buildRows(events, { now = Date.now(), tokens = null } = {}) {
-  const sorted = [...events].sort((a, b) => a.ts - b.ts || a.id - b.id);
+export function buildRows(events, { now = Date.now(), tokens = null, sorted: presorted = false } = {}) {
+  const sorted = presorted ? events : [...events].sort(byTime);
   const rows = [];
   let open = []; // herramientas con Pre y sin Post todavía
 
@@ -295,11 +333,12 @@ export const NO_TOKENS = Object.freeze({ available: false, byTool: {}, totals: n
 
 /**
  * Carriles de la línea de actividad: uno por agente (principal primero,
- * luego subagentes por orden de aparición).
+ * luego subagentes por orden de aparición). Con `sorted: true`, `events` ya
+ * viene ordenado por ts.
  */
-export function buildLanes(sessionId, events) {
+export function buildLanes(sessionId, events, { sorted = false } = {}) {
   const lanes = new Map();
-  for (const ev of [...events].sort((a, b) => a.ts - b.ts)) {
+  for (const ev of sorted ? events : [...events].sort((a, b) => a.ts - b.ts)) {
     const id = ev.agentId ?? sessionId;
     if (!lanes.has(id)) lanes.set(id, { id, main: id === sessionId, name: '', firstTs: ev.ts });
     const lane = lanes.get(id);
@@ -361,7 +400,7 @@ export function summarizeSession(sessionId, events) {
     // Una sesión reanudada (SessionStart después del SessionEnd) vuelve a estar viva.
     ended: lastIndexOf(sorted, 'SessionEnd') > lastIndexOf(sorted, 'SessionStart'),
     // Subagentes que lanzó (para el árbol de la portada); done: su último evento es SubagentStop.
-    agents: buildLanes(sessionId, sorted).filter((l) => !l.main).map(({ id, name, done }) => ({ id, name, done })),
+    agents: buildLanes(sessionId, sorted, { sorted: true }).filter((l) => !l.main).map(({ id, name, done }) => ({ id, name, done })),
   };
 }
 
