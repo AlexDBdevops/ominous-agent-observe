@@ -170,20 +170,24 @@ export class Store {
 
   compact() {
     const tmp = this.file + '.tmp';
-    fs.writeFileSync(tmp, this.events.map(({ id, ...rest }) => JSON.stringify(rest) + '\n').join(''), { mode: 0o600 });
+    fs.writeFileSync(tmp, this.events.map((ev) => JSON.stringify(ev) + '\n').join(''), { mode: 0o600 });
     fs.renameSync(tmp, this.file);
     this.fileLines = this.events.length;
   }
 
   insert(rec, persist = true) {
-    const ev = { ...rec, id: this.nextId++ };
+    // El id se guarda en el fichero y se conserva al cargar, para que la vista
+    // pueda seguir fusionando por id tras un reinicio. Una línea antigua sin id
+    // (o con uno que no avanza) recibe el siguiente libre, en orden de carga.
+    const kept = !persist && Number.isSafeInteger(rec.id) && rec.id >= this.nextId;
+    const ev = { ...rec, id: kept ? rec.id : this.nextId };
+    this.nextId = ev.id + 1;
     this.events.push(ev);
     let list = this.bySession.get(ev.sessionId);
     if (!list) this.bySession.set(ev.sessionId, (list = []));
     list.push(ev);
     if (persist && this.file) {
-      const { id, ...rest } = ev;
-      fs.appendFileSync(this.file, JSON.stringify(rest) + '\n', { mode: 0o600 });
+      fs.appendFileSync(this.file, JSON.stringify(ev) + '\n', { mode: 0o600 });
       this.fileLines++;
     }
     if (this.events.length > this.maxEvents) this.evictOldest();

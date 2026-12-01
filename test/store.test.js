@@ -149,3 +149,35 @@ test('el directorio de datos y sus ficheros solo los puede leer su dueño', { sk
     fs.rmSync(parent, { recursive: true, force: true });
   }
 });
+
+// QA-01, QA-04, QA-10
+test('los id de evento se mantienen al reiniciar el Store y los nuevos siguen después', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'observe-ids-'));
+  try {
+    const ev = (i) => ({ ts: Date.now(), sessionId: 's', agentId: 's', hookName: 'Stop', payload: { i } });
+    const store = new Store({ dataDir: dir, maxEvents: 10 });
+    for (let i = 0; i < 30; i++) store.insert(ev(i));
+    const before = store.events.map((e) => e.id);
+    const again = new Store({ dataDir: dir, maxEvents: 10 });
+    assert.deepEqual(again.events.map((e) => e.id), before);
+    assert.equal(again.insert(ev(30)).id, 31);
+    assert.equal(new Store({ dataDir: dir, maxEvents: 10 }).events.at(-1).id, 31);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('las líneas antiguas sin id reciben id en orden de carga y no chocan con las que lo tienen', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'observe-ids-old-'));
+  try {
+    const now = Date.now();
+    const line = (o) => JSON.stringify({ ts: now, agentId: 'a', hookName: 'Stop', payload: {}, ...o });
+    fs.writeFileSync(path.join(dir, 'events.jsonl'),
+      [line({ sessionId: 'v1' }), line({ sessionId: 'v2' }), line({ sessionId: 'n1', id: 7 }), line({ sessionId: 'v3' })].join('\n') + '\n');
+    const store = new Store({ dataDir: dir });
+    assert.deepEqual(store.events.map((e) => e.id), [1, 2, 7, 8]);
+    assert.equal(store.insert({ ts: now, sessionId: 'n2', agentId: 'a', hookName: 'Stop', payload: {} }).id, 9);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
