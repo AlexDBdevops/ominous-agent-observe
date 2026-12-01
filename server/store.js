@@ -109,6 +109,10 @@ function tailLines(file, keep) {
   return { lines, skipped };
 }
 
+const isStoredEvent = (rec) =>
+  rec !== null && typeof rec === 'object' && !Array.isArray(rec) &&
+  Number.isFinite(rec.ts) && typeof rec.sessionId === 'string' && typeof rec.hookName === 'string';
+
 export class Store {
   constructor({ dataDir = null, maxEvents = 50000, retentionDays = 14, detail = 'minimo' } = {}) {
     this.events = [];
@@ -137,7 +141,9 @@ export class Store {
     for (const line of lines) {
       let rec;
       try { rec = JSON.parse(line); } catch { dropped = true; continue; } // línea cortada a mitad de escritura
-      if (rec.ts < since) { dropped = true; continue; }
+      // Una línea JSON válida que no es un evento (null, un número, un objeto
+      // sin sessionId…) no debe tumbar el arranque: se descarta.
+      if (!isStoredEvent(rec) || rec.ts < since) { dropped = true; continue; }
       // Eventos guardados por una versión anterior o con detail=completo: se
       // reducen igual que los nuevos.
       if (this.detail !== 'completo') rec.payload = minimizePayload(rec.hookName, rec.payload);

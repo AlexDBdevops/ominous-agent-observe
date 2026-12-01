@@ -181,3 +181,21 @@ test('las líneas antiguas sin id reciben id en orden de carga y no chocan con l
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// QA-21
+test('load descarta líneas JSON válidas que no son un evento y arranca igual', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'observe-load-bad-'));
+  try {
+    const file = path.join(dir, 'events.jsonl');
+    const good = JSON.stringify({ ts: Date.now(), sessionId: 's', agentId: 's', hookName: 'Stop', payload: {} });
+    fs.writeFileSync(file, ['null', '42', '{}', '[1]', '"x"', JSON.stringify({ ts: 'ayer', sessionId: 's', hookName: 'Stop' }), good].join('\n') + '\n');
+    const store = new Store({ dataDir: dir });
+    assert.equal(store.events.length, 1);
+    assert.deepEqual(store.sessionIds(), ['s']);
+    const lines = fs.readFileSync(file, 'utf8').trim().split('\n');
+    assert.equal(lines.length, 1);
+    assert.equal(JSON.parse(lines[0]).sessionId, 's');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
