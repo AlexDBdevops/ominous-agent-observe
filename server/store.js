@@ -23,6 +23,13 @@ export function truncateDeep(value, max = MAX_STRING) {
 // el resumen de la sesión, así que se descarta.
 const textOrNull = (v) => (typeof v === 'string' && v ? v.slice(0, 1000) : null);
 
+// Identificadores acotados: los session_id de Claude Code son UUID y los
+// agent_id, textos cortos; nada que crezca sin límite ni que no sea texto.
+const ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+const HOOK_RE = /^[A-Za-z]{1,64}$/;
+const CLASS_RE = /^[A-Za-z0-9._-]{1,64}$/;
+const valid = (re, v) => typeof v === 'string' && re.test(v);
+
 /**
  * Normaliza a un registro interno. Acepta:
  * - el sobre de agent-observe: { agentClass, sessionId, agentId, hookName, cwd, payload, timestamp? }
@@ -36,16 +43,18 @@ export function normalize(body, now = Date.now(), { detail = 'minimo' } = {}) {
   const payload = isEnvelope ? body.payload : body;
   const sessionId = (isEnvelope ? body.sessionId : null) ?? payload.session_id ?? payload.sessionId;
   const hookName = (isEnvelope ? body.hookName : null) ?? payload.hook_event_name ?? payload.hookName;
-  if (!sessionId || !hookName) return null;
+  const agentId = (isEnvelope ? body.agentId : null) ?? payload.agent_id ?? sessionId;
+  const agentClass = (isEnvelope ? body.agentClass : null) ?? 'claude-code';
+  if (!valid(ID_RE, sessionId) || !valid(ID_RE, agentId) || !valid(HOOK_RE, hookName) || !valid(CLASS_RE, agentClass)) return null;
   const ts = typeof body.timestamp === 'number' ? body.timestamp : now;
   return {
     ts,
-    sessionId: String(sessionId),
-    agentId: String((isEnvelope ? body.agentId : null) ?? payload.agent_id ?? sessionId),
-    agentClass: (isEnvelope ? body.agentClass : null) ?? 'claude-code',
-    hookName: String(hookName),
+    sessionId,
+    agentId,
+    agentClass,
+    hookName,
     cwd: textOrNull((isEnvelope ? body.cwd : null) ?? payload.cwd),
-    payload: detail === 'completo' ? truncateDeep(payload) : minimizePayload(String(hookName), payload),
+    payload: detail === 'completo' ? truncateDeep(payload) : minimizePayload(hookName, payload),
   };
 }
 

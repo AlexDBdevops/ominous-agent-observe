@@ -1,0 +1,68 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Store, normalize } from '../server/store.js';
+import { createApp } from '../server/app.js';
+
+let server, base, dataDir;
+
+before(async () => {
+  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'observe-store-'));
+  server = createApp(new Store({ dataDir }));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(() => {
+  server.closeAllConnections();
+  server.close();
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+const post = (p, body) =>
+  fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+// SEC-01
+test('normalize acepta los identificadores reales de Claude Code', () => {
+  const uuid = '3f2b8c1e-9a4d-4e7f-b2c6-1d5e8f9a0b3c';
+  const ev = normalize({ session_id: uuid, hook_event_name: 'SubagentStart', agent_id: 'sub-explore-1', agent_type: 'Explore' });
+  assert.equal(ev.sessionId, uuid);
+  assert.equal(ev.agentId, 'sub-explore-1');
+  assert.equal(ev.hookName, 'SubagentStart');
+  assert.equal(normalize({ session_id: 'demo-ab12cd34', hook_event_name: 'Stop', agent_id: 'a1b2.c3:d4_e5' }).agentId, 'a1b2.c3:d4_e5');
+});
+
+test('normalize rechaza identificadores enormes, raros o que no son texto', () => {
+  const big = 'a'.repeat(129);
+  assert.equal(normalize({ session_id: big, hook_event_name: 'Stop' }), null);
+  assert.equal(normalize({ session_id: 's', hook_event_name: 'Stop', agent_id: big }), null);
+  assert.equal(normalize({ session_id: 's', hook_event_name: 'Stop' + 'x'.repeat(64) }), null);
+  assert.equal(normalize({ session_id: 's/../x', hook_event_name: 'Stop' }), null);
+  assert.equal(normalize({ session_id: 's', hook_event_name: 'Pre Tool' }), null);
+  assert.equal(normalize({ session_id: { a: 1 }, hook_event_name: 'Stop' }), null);
+  assert.equal(normalize({ session_id: 's', hook_event_name: ['Stop'] }), null);
+  const env = { sessionId: 's', agentId: 's', hookName: 'Stop', payload: {} };
+  assert.equal(normalize({ ...env, agentClass: { x: 1 } }), null);
+  assert.equal(normalize({ ...env, agentClass: 'c'.repeat(65) }), null);
+  assert.equal(normalize({ ...env, agentClass: 'claude-code' }).agentClass, 'claude-code');
+});
+
+test('POST /api/events con ids de cientos de KB responde 422 y no guarda nada', async () => {
+  const huge = 'a'.repeat(300 * 1024);
+  const r = await post('/api/events', { agentClass: 'claude-code', sessionId: huge, agentId: huge, hookName: 'Stop', payload: {} });
+  assert.equal(r.status, 422);
+  const list = await (await fetch(base + '/api/sessions')).json();
+  assert.ok(!list.sessions.some((s) => s.id === huge));
+});
+
+test('un cuerpo de más de 1 MB se rechaza sin guardarse', async () => {
+  // El servidor corta la conexión al pasar del límite: puede llegar el 413 o
+  // un error de socket, pero nunca un 200.
+  const status = await post('/api/hooks', { session_id: 'grande', hook_event_name: 'Stop', relleno: 'x'.repeat(1024 * 1024) })
+    .then((r) => r.status, () => 'cortada');
+  assert.ok(status === 413 || status === 'cortada', `estado inesperado: ${status}`);
+  const list = await (await fetch(base + '/api/sessions')).json();
+  assert.ok(!list.sessions.some((s) => s.id === 'grande'));
+});

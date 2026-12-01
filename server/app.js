@@ -8,7 +8,7 @@ import { sanitizeTokens } from './tokens.js';
 import { summarizeSession, NO_TOKENS } from '../public/derive.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
-const MAX_BODY = 5 * 1024 * 1024;
+const MAX_BODY = 1024 * 1024;
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -117,7 +117,7 @@ export function createApp(store, { tokens = null, extraHosts = [], detail = 'min
       return sendJson(res, err.status ?? 400, { ok: false, error: err.status ? err.message : 'JSON inválido' });
     }
     const rec = normalize(body, Date.now(), { detail });
-    if (!rec) return sendJson(res, 422, { ok: false, error: 'faltan session_id o hook_event_name' });
+    if (!rec) return sendJson(res, 422, { ok: false, error: 'faltan o no son válidos session_id, hook_event_name, agent_id o agentClass' });
     const ev = store.insert(rec);
     // Claude Code interpreta el JSON de un hook HTTP como salida del hook:
     // a /api/hooks se responde {} para no alterar nada.
