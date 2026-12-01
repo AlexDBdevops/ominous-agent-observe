@@ -9,6 +9,9 @@ services:
       OBSERVE_RETENTION_DAYS: "${OBSERVE_RETENTION_DAYS:-14}"
       OBSERVE_DETAIL: "${OBSERVE_DETAIL:-minimo}"
       OBSERVE_ALLOWED_HOSTS: "${OBSERVE_ALLOWED_HOSTS:-}"
+      OBSERVE_TOKEN: "${OBSERVE_TOKEN:-}"
+      # Solo para avisar al arrancar si se publica fuera de localhost sin token.
+      OBSERVE_BIND: "${OBSERVE_BIND:-127.0.0.1}"
     # Dentro del container escucha en 0.0.0.0; hacia fuera solo se publica
     # en localhost salvo que OBSERVE_BIND se cambie explícitamente.
     ports:

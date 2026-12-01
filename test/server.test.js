@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Store, normalize } from '../server/store.js';
-import { createApp } from '../server/app.js';
+import { createApp, isLoopbackBind } from '../server/app.js';
 import { TokenStore } from '../server/tokens.js';
 
 let server, base, dataDir;
@@ -151,4 +151,94 @@ test('un cwd que no es texto no rompe la lista de sesiones', async () => {
   const r = await fetch(base + '/api/sessions');
   assert.equal(r.status, 200);
   assert.equal((await r.json()).sessions.find((s) => s.id === 'cwdraro').project, 'sin proyecto');
+});
+
+// Arranca otra instancia con opciones propias y devuelve su URL base.
+async function startApp(opts) {
+  const s = createApp(new Store({}), opts);
+  await new Promise((r) => s.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${s.address().port}`, stop: () => { s.closeAllConnections(); s.close(); } };
+}
+
+test('SEC-05: envía cabeceras de seguridad en la vista y en la API', async () => {
+  for (const p of ['/', '/app.js', '/api/sessions']) {
+    const r = await fetch(base + p);
+    await r.arrayBuffer();
+    const csp = r.headers.get('content-security-policy') ?? '';
+    for (const d of ["default-src 'self'", "script-src 'self'", "frame-ancestors 'none'", "base-uri 'none'", "form-action 'none'"]) {
+      assert.ok(csp.includes(d), `${p}: falta ${d} en la CSP`);
+    }
+    assert.equal(r.headers.get('x-content-type-options'), 'nosniff', p);
+    assert.equal(r.headers.get('referrer-policy'), 'no-referrer', p);
+    assert.equal(r.headers.get('cross-origin-resource-policy'), 'same-origin', p);
+  }
+  // La vista no carga recursos externos que la CSP bloquearía.
+  const page = await (await fetch(base + '/')).text();
+  assert.doesNotMatch(page, /(href|src)="https?:/i);
+});
+
+test('SEC-10: /api/stream rechaza clientes por encima del tope', async () => {
+  const app = await startApp({ maxStreamClients: 2 });
+  try {
+    const ctrl = new AbortController();
+    const a = await fetch(app.url + '/api/stream', { signal: ctrl.signal });
+    const b = await fetch(app.url + '/api/stream', { signal: ctrl.signal });
+    assert.equal(a.status, 200);
+    assert.equal(b.status, 200);
+    const c = await fetch(app.url + '/api/stream');
+    assert.equal(c.status, 503);
+    await c.arrayBuffer();
+    ctrl.abort();
+  } finally {
+    app.stop();
+  }
+});
+
+test('SEC-04: con OBSERVE_TOKEN la API exige el token (Bearer o cookie)', async () => {
+  const token = 'prueba-' + 'x'.repeat(24);
+  const app = await startApp({ token });
+  const json = { 'content-type': 'application/json' };
+  const body = JSON.stringify({ session_id: 'tk', hook_event_name: 'Stop' });
+  const status = async (p, init) => { const r = await fetch(app.url + p, init); await r.arrayBuffer(); return r.status; };
+  try {
+    // Sin token: ni leer ni escribir ni stream.
+    assert.equal(await status('/api/sessions'), 401);
+    assert.equal(await status('/api/stream'), 401);
+    assert.equal(await status('/api/hooks', { method: 'POST', headers: json, body }), 401);
+    assert.equal(await status('/api/sessions', { headers: { authorization: 'Bearer otro' } }), 401);
+    // Con Bearer.
+    const auth = { authorization: `Bearer ${token}` };
+    assert.equal(await status('/api/hooks', { method: 'POST', headers: { ...json, ...auth }, body }), 200);
+    const list = await (await fetch(app.url + '/api/sessions', { headers: auth })).json();
+    assert.ok(list.sessions.some((s) => s.id === 'tk'));
+    // La vista con ?token= deja una cookie HttpOnly y quita el token de la URL.
+    const r = await fetch(app.url + '/?token=' + token, { redirect: 'manual' });
+    await r.arrayBuffer();
+    assert.equal(r.status, 303);
+    assert.equal(r.headers.get('location'), '/');
+    const cookie = r.headers.get('set-cookie') ?? '';
+    assert.match(cookie, /HttpOnly/i);
+    assert.match(cookie, /SameSite=Strict/i);
+    const pair = cookie.split(';')[0];
+    assert.equal(await status('/api/sessions', { headers: { cookie: pair } }), 200);
+    const ctrl = new AbortController();
+    const stream = await fetch(app.url + '/api/stream', { headers: { cookie: pair }, signal: ctrl.signal });
+    assert.equal(stream.status, 200);
+    ctrl.abort();
+    // Un token falso en la URL no deja cookie.
+    const bad = await fetch(app.url + '/?token=malo', { redirect: 'manual' });
+    await bad.arrayBuffer();
+    assert.equal(bad.headers.get('set-cookie'), null);
+    // El healthcheck sigue respondiendo, pero sin datos.
+    const h = await fetch(app.url + '/api/health');
+    assert.equal(h.status, 200);
+    assert.deepEqual(await h.json(), { ok: true });
+  } finally {
+    app.stop();
+  }
+});
+
+test('SEC-04: detecta si se escucha fuera de loopback', () => {
+  for (const h of ['127.0.0.1', 'localhost', '::1', '[::1]', '127.0.0.2']) assert.equal(isLoopbackBind(h), true, h);
+  for (const h of ['0.0.0.0', '::', '192.168.1.20', '', 'mi-equipo.local']) assert.equal(isLoopbackBind(h), false, h);
 });

@@ -1,5 +1,6 @@
 // Servidor HTTP: recibe hooks, sirve la API, el stream SSE y la vista estática.
 import http from 'node:http';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +16,60 @@ const MIME = {
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
 };
+
+// Cabeceras en todas las respuestas. Los scripts solo pueden venir de esta
+// app; app.js pinta colores y posiciones con atributos style= dentro de
+// innerHTML, así que solo esos atributos admiten estilos en línea
+// (style-src-attr), no las etiquetas <style>.
+const SECURITY_HEADERS = {
+  'content-security-policy': [
+    "default-src 'self'", "script-src 'self'", "style-src 'self'", "style-src-attr 'unsafe-inline'",
+    "img-src 'self' data:", "connect-src 'self'", "object-src 'none'",
+    "frame-ancestors 'none'", "base-uri 'none'", "form-action 'none'",
+  ].join('; '),
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'cross-origin-resource-policy': 'same-origin',
+};
+
+// Stream SSE: tope de clientes y de datos pendientes por cliente (uno que no
+// lee no acumula eventos en memoria sin fin).
+const MAX_STREAM_CLIENTS = 20;
+const MAX_STREAM_BUFFER = 1024 * 1024;
+
+// Token opcional (OBSERVE_TOKEN): cabecera Authorization: Bearer, o la cookie
+// que deja la vista al abrirla con ?token=.
+const TOKEN_COOKIE = 'observe_token';
+const digest = (s) => crypto.createHash('sha256').update(String(s)).digest();
+
+function tokenMatches(given, expectedDigest) {
+  return typeof given === 'string' && given !== '' && crypto.timingSafeEqual(digest(given), expectedDigest);
+}
+
+function bearer(req) {
+  const m = /^Bearer\s+(\S+)\s*$/i.exec(req.headers.authorization ?? '');
+  return m ? m[1] : null;
+}
+
+function cookie(req, name) {
+  for (const part of String(req.headers.cookie ?? '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i).trim() === name) {
+      try {
+        return decodeURIComponent(part.slice(i + 1).trim());
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+// ¿Escucha solo en loopback? ('0.0.0.0', '::' o una IP de la red no lo son.)
+export function isLoopbackBind(host) {
+  const h = String(host ?? '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  return h === 'localhost' || h === '::1' || /^127(\.\d{1,3}){3}$/.test(h);
+}
 
 function sendJson(res, status, body) {
   const data = JSON.stringify(body);
@@ -72,7 +127,8 @@ export function isSameOrigin(origin, hostHeader) {
   }
 }
 
-export function createApp(store, { tokens = null, extraHosts = [], detail = 'minimo' } = {}) {
+export function createApp(store, { tokens = null, extraHosts = [], detail = 'minimo', token = null, maxStreamClients = MAX_STREAM_CLIENTS } = {}) {
+  const tokenDigest = token ? digest(token) : null;
   const allowedHosts = [...LOCAL_HOSTS, ...extraHosts.map(hostname).filter(Boolean)];
   const tokensOf = (id) => (tokens ? tokens.get(id) : NO_TOKENS);
 
@@ -91,10 +147,17 @@ export function createApp(store, { tokens = null, extraHosts = [], detail = 'min
 
   const clients = new Set();
 
-  const broadcast = (event, data) => {
-    const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-    for (const res of clients) res.write(msg);
+  const send = (msg) => {
+    for (const res of clients) {
+      if (res.writableLength > MAX_STREAM_BUFFER) {
+        clients.delete(res);
+        res.destroy();
+      } else {
+        res.write(msg);
+      }
+    }
   };
+  const broadcast = (event, data) => send(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   store.subscribe((ev) => broadcast('hook', ev));
 
   // Caducidad: cada hora se quitan los eventos (y sus tokens) más viejos que
@@ -104,9 +167,7 @@ export function createApp(store, { tokens = null, extraHosts = [], detail = 'min
   }, 3600e3);
   prune.unref();
 
-  const keepAlive = setInterval(() => {
-    for (const res of clients) res.write(': ping\n\n');
-  }, 25000);
+  const keepAlive = setInterval(() => send(': ping\n\n'), 25000);
   keepAlive.unref();
 
   async function ingest(req, res, rawHook) {
@@ -143,11 +204,30 @@ export function createApp(store, { tokens = null, extraHosts = [], detail = 'min
   return http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const p = url.pathname;
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
 
     // Protección contra DNS rebinding y peticiones de otras webs: solo se
     // atiende si el Host es uno permitido, y una web ajena (Origin distinto)
     // nunca puede escribir eventos.
     if (!isAllowedHost(req.headers.host, allowedHosts)) return sendJson(res, 403, { error: 'host no permitido' });
+
+    if (tokenDigest) {
+      // Abrir la vista con ?token= deja una cookie (la usan fetch y
+      // EventSource) y quita el token de la URL.
+      if (req.method === 'GET' && !p.startsWith('/api/') && tokenMatches(url.searchParams.get('token'), tokenDigest)) {
+        res.writeHead(303, {
+          location: '/',
+          'cache-control': 'no-store',
+          'set-cookie': `${TOKEN_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000`,
+        });
+        return res.end();
+      }
+      if (p.startsWith('/api/') && !tokenMatches(bearer(req) ?? cookie(req, TOKEN_COOKIE), tokenDigest)) {
+        // El healthcheck de Docker sigue funcionando, pero sin datos.
+        if (req.method === 'GET' && p === '/api/health') return sendJson(res, 200, { ok: true });
+        return sendJson(res, 401, { error: 'token requerido' });
+      }
+    }
     if (req.method === 'POST') {
       if (req.headers.origin && !isSameOrigin(req.headers.origin, req.headers.host)) {
         return sendJson(res, 403, { error: 'origen no permitido' });
@@ -190,6 +270,7 @@ export function createApp(store, { tokens = null, extraHosts = [], detail = 'min
       }
 
       if (req.method === 'GET' && p === '/api/stream') {
+        if (clients.size >= maxStreamClients) return sendJson(res, 503, { error: 'demasiados clientes en el stream' });
         res.writeHead(200, {
           'content-type': 'text/event-stream',
           'cache-control': 'no-store',

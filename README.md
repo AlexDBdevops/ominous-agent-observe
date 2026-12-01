@@ -131,12 +131,14 @@ flowchart LR
 Ve lo que hacen tus sesiones (comandos, rutas y salidas), así que está pensado para quedarse en tu equipo y guardar lo mínimo:
 
 - **Solo localhost.** Docker publica el puerto en `127.0.0.1`. Para exponerlo hay que cambiar `OBSERVE_BIND` a propósito.
-- **DNS rebinding.** Solo atiende peticiones dirigidas a `localhost`, `127.0.0.1` o `[::1]`. Otros nombres hay que declararlos en `OBSERVE_ALLOWED_HOSTS`.
+- **DNS rebinding.** Solo atiende peticiones dirigidas a `localhost`, `127.0.0.1` o `[::1]`. Otros nombres hay que declararlos en `OBSERVE_ALLOWED_HOSTS`. No es autenticación: un cliente que no sea un navegador puede mandar el Host que quiera.
+- **Token si lo expones.** Con `OBSERVE_TOKEN`, todo `/api/*` exige `Authorization: Bearer <token>` o la cookie que deja la vista al abrirla con `?token=<token>`. Si escucha fuera de loopback sin token, avisa al arrancar. Sin TLS el token viaja en claro.
+- **Cabeceras.** CSP estricta (scripts solo de la propia app, sin marcos), `nosniff`, `Referrer-Policy: no-referrer` y `Cross-Origin-Resource-Policy: same-origin`. La vista no carga nada externo.
 - **Escritura desde otras webs.** `POST` exige `content-type: application/json` y rechaza otros orígenes, así que una página no puede inyectar eventos ni tokens.
 - **Sin acceso a tus conversaciones.** El container no monta nada de tu equipo. Los tokens llegan como números desde el hook, y el servidor rechaza cualquier campo que no lo sea.
 - **Datos mínimos.** Por defecto solo guarda lo que se ve, con los secretos habituales tapados y sin el contenido de los ficheros que se escriben. Los eventos caducan a los 14 días.
 - **Container endurecido.** Sistema de archivos de solo lectura (salvo `/data` y `/tmp`), sin capacidades de Linux, `no-new-privileges` y usuario `node`. La imagen no lleva npm, npx, yarn ni corepack. Cada PR pasa gitleaks y Trivy; con el repo público, también CodeQL, y el ruleset bloquea la fusión si deja alertas de seguridad altas o críticas.
-- **Límites.** Cuerpos de hasta 5 MB y un máximo de eventos en memoria (`OBSERVE_MAX_EVENTS`).
+- **Límites.** Cuerpos de hasta 1 MB, un máximo de eventos en memoria (`OBSERVE_MAX_EVENTS`) y 20 clientes en `/api/stream`; uno que acumula más de 1 MB sin leer se desconecta.
 
 ## Desarrollo
 
@@ -155,6 +157,7 @@ Para que cada commit pase antes por [gitleaks](https://github.com/gitleaks/gitle
 | `OBSERVE_BIND` | `127.0.0.1` | Interfaz del host en Docker. `0.0.0.0` lo expone a la red |
 | `OBSERVE_HOST` | `127.0.0.1` | Interfaz de escucha fuera de Docker |
 | `OBSERVE_ALLOWED_HOSTS` | — | Nombres de host extra admitidos, separados por comas (solo si lo expones en la red) |
+| `OBSERVE_TOKEN` | — | Token exigido en `/api/*` (Bearer o cookie vía `?token=`). Necesario si lo expones en la red |
 | `OBSERVE_DETAIL` | `minimo` | Qué se guarda de cada evento: `minimo` (lo que se ve, sin secretos) o `completo` (el payload entero) |
 | `OBSERVE_RETENTION_DAYS` | `14` | Días que se guardan los eventos y sus tokens. `0` = sin caducidad |
 | `OBSERVE_DATA_DIR` | — (`/data` en Docker) | Carpeta de `events.jsonl` y `tokens.json` |
