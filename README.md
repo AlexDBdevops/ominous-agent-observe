@@ -19,7 +19,7 @@ La portada es un árbol de todo lo que se ha ejecutado: un círculo por proyecto
 Para ver la vista con datos de ejemplo sin tocar Claude Code:
 
 ```bash
-npm run demo          # envía una sesión de prueba a http://127.0.0.1:4982
+npm run demo          # envía una sesión de prueba a http://127.0.0.1:4982 (con el token de los hooks, si hay)
 ```
 
 Los eventos y los tokens se guardan en el volumen `observe-data` (`/data/events.jsonl` y `/data/tokens.json` dentro del container) y caducan a los 14 días. Para borrarlos ya: `docker compose down -v`.

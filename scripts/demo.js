@@ -1,6 +1,14 @@
 // Envía una sesión de ejemplo al servidor para ver la vista con datos.
 // Uso: OBSERVE_URL=http://127.0.0.1:4982 npm run demo
+// Manda el token como los hooks: OBSERVE_TOKEN o el .observe-token que deja
+// `hooks:install --token` en ~/.claude/hooks/ (CLAUDE_CONFIG_DIR cambia la carpeta).
+import os from 'node:os';
+import path from 'node:path';
+import { readToken } from '../hooks/ominous-observe-common.mjs';
+
 const base = (process.env.OBSERVE_URL || 'http://127.0.0.1:4982').replace(/\/$/, '');
+const token = readToken(path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'hooks'));
+const headers = { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) };
 const session_id = 'demo-' + Math.random().toString(16).slice(2, 10);
 const cwd = 'C:\\Users\\demo\\proyectos\\ominous-security';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -39,7 +47,7 @@ const steps = [
 for (const [hook_event_name, extra, waitAfter = 250] of steps) {
   const res = await fetch(base + '/api/hooks', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers,
     body: JSON.stringify({ session_id, hook_event_name, cwd, ...extra }),
   });
   if (!res.ok) throw new Error(`${hook_event_name}: ${res.status} ${await res.text()}`);

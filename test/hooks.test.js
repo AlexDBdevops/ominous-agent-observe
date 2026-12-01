@@ -294,3 +294,29 @@ test('QA-14: el hook de tokens tampoco envía a una URL no permitida', async () 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('QA-17: npm run demo manda el token igual que los hooks', async () => {
+  const DEMO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'demo.js');
+  const got = [];
+  // Responde 401 a todo: basta con ver la primera petición y la demo termina enseguida.
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => { got.push(req.headers.authorization); res.statusCode = 401; res.end('{}'); });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'observe-demo-'));
+  const env = { OBSERVE_URL: `http://127.0.0.1:${server.address().port}`, CLAUDE_CONFIG_DIR: dir, OBSERVE_TOKEN: '' };
+  try {
+    await run(DEMO, [], '', { ...env, OBSERVE_TOKEN: 'secreto' });
+    assert.equal(got[0], 'Bearer secreto', 'OBSERVE_TOKEN');
+
+    // El que deja `hooks:install --token` en <config>/hooks/.observe-token.
+    fs.mkdirSync(path.join(dir, 'hooks'));
+    fs.writeFileSync(path.join(dir, 'hooks', '.observe-token'), 'del-fichero\n');
+    await run(DEMO, [], '', env);
+    assert.equal(got[1], 'Bearer del-fichero', '.observe-token instalado');
+  } finally {
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
