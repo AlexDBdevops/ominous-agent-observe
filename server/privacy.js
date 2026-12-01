@@ -16,8 +16,20 @@ const SECRETS = [
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, HIDDEN], // JWT
   [/(\bBearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, `$1${HIDDEN}`],
   [/(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)[^\s@/]+@/gi, `$1${HIDDEN}@`], // usuario:clave@ en URLs
-  [/(\b[A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret)[A-Za-z0-9_.-]*["']?\s*[=:]\s*["']?)[^\s"'&,;]{4,}/gi, `$1${HIDDEN}`],
+  [/\bglpat-[A-Za-z0-9_-]{20,}/g, HIDDEN], // GitLab
+  [/\bnpm_[A-Za-z0-9]{36}\b/g, HIDDEN],
+  [/\b[rs]k_(?:live|test)_[A-Za-z0-9]{10,}/g, HIDDEN], // Stripe
+  [/(\bhooks\.slack\.com\/services\/)[A-Za-z0-9/_-]+/gi, `$1${HIDDEN}`],
+  [/(\bAuthorization["']?\s*[:=]\s*["']?Basic\s+)[A-Za-z0-9+/]{8,}={0,2}/gi, `$1${HIDDEN}`],
+  [/(\s--?(?:password|passwd|pass|token|secret|api[_-]?key|client[_-]?secret)\s+["']?)(?!-)[^\s"']+/gi, `$1${HIDDEN}`],
+  [/(\s(?:-u|--user)[\s=]*["']?[^\s:"'-][^\s:"']*:)[^\s"']+/g, `$1${HIDDEN}`], // curl -u usuario:clave
+  [/(\bmysql(?:dump|admin)?\b[^\n|;&]*?\s-p)[^\s"']+/g, `$1${HIDDEN}`], // mysql -pclave
+  [/(\b[A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|[_-](?:key|pass|pwd|credentials?)(?![a-z]))[A-Za-z0-9_.-]*["']?\s*[=:]\s*["']?)[^\s"'&,;]{4,}/gi, `$1${HIDDEN}`],
 ];
+
+// Ficheros que casi solo contienen secretos: de su contenido solo se guarda el tamaño.
+const SENSITIVE_FILE = /(?:^|[\\/])(?:\.env[^\\/]*|[^\\/]*\.(?:pem|key)|id_[^\\/]*|\.npmrc|\.pypirc|\.netrc|[^\\/]*credentials[^\\/]*)$/i;
+export const isSensitiveFile = (p) => typeof p === 'string' && SENSITIVE_FILE.test(p);
 
 export function redact(text) {
   if (typeof text !== 'string') return text;
@@ -63,15 +75,16 @@ function minimizeInput(input) {
 }
 
 // La salida se reduce a lo que muestra la tabla (12 líneas) y al resultado.
-function minimizeResponse(resp) {
+function minimizeResponse(resp, filePath) {
   if (resp == null) return undefined;
-  if (typeof resp === 'string') return keep(resp, 2000);
+  const sensitive = isSensitiveFile(filePath) || isSensitiveFile(resp?.file?.filePath);
+  if (typeof resp === 'string') return sensitive ? { stdout: HIDDEN, stdout_chars: resp.length } : keep(resp, 2000);
   if (typeof resp !== 'object') return undefined;
   let text;
   if (typeof resp.stdout === 'string' || typeof resp.stderr === 'string') text = [resp.stdout, resp.stderr].filter(Boolean).join('\n');
   else if (typeof resp.content === 'string') text = resp.content;
   else if (typeof resp.file?.content === 'string') text = resp.file.content;
-  const out = { stdout: keep(text ?? '', 2000) };
+  const out = sensitive ? { stdout: HIDDEN, stdout_chars: (text ?? '').length } : { stdout: keep(text ?? '', 2000) };
   for (const k of ['exit_code', 'exitCode', 'returnCode', 'is_error', 'interrupted']) {
     if (typeof resp[k] === 'number' || typeof resp[k] === 'boolean') out[k] = resp[k];
   }
@@ -92,7 +105,8 @@ export function minimizePayload(hookName, payload) {
   if (payload.error != null) out.error = keep(String(payload.error), 2000);
   const input = minimizeInput(payload.tool_input);
   if (input) out.tool_input = input;
-  const resp = minimizeResponse(payload.tool_response);
+  const ti = payload.tool_input;
+  const resp = minimizeResponse(payload.tool_response, ti && typeof ti === 'object' ? ti.file_path ?? ti.path ?? ti.notebook_path : undefined);
   if (resp !== undefined) out.tool_response = resp;
   return out;
 }

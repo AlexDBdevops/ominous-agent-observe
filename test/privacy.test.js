@@ -102,3 +102,48 @@ test('minimizePayload ignora claves peligrosas que lleguen en tool_input', () =>
   assert.equal(Object.getPrototypeOf(out), Object.prototype);
   assert.equal(({}).admin, undefined);
 });
+
+test('SEC-02: redact tapa también claves de .env, credenciales de CLI y tokens de otros servicios', () => {
+  const cases = [
+    [fake('DB_', 'PASS=', 'hunter22'), 'hunter22'],
+    [fake('STRIPE_', 'KEY=', 'rk_', 'live_', 'abcdefghij0123456789'), 'abcdefghij0123456789'],
+    [fake('SMTP_', 'PWD: ', 'clavesmtp9'), 'clavesmtp9'],
+    [fake('GOOGLE_APPLICATION_', 'CREDENTIALS=', 'credsvalor1'), 'credsvalor1'],
+    [fake('psql --', 'password ', 'otraclave77 -h db'), 'otraclave77'],
+    [fake('gh auth login --', 'token ', 'tokenvalor42'), 'tokenvalor42'],
+    [fake('curl -H "Authorization: ', 'Basic ', 'YWRtaW46cGFzc3dvcmQ="'), 'YWRtaW46cGFzc3dvcmQ'],
+    [fake('curl -u admin:', 'pass1234', ' https://x.test'), 'pass1234'],
+    [fake('curl --user admin:', 'pass5678', ' https://x.test'), 'pass5678'],
+    [fake('mysql -u root -p', 'Secretito9', ' app'), 'Secretito9'],
+    [fake('echo ', 'glpat-', 'abcdefghij0123456789'), 'abcdefghij0123456789'],
+    [fake('echo ', 'npm_', 'abcdefghijklmnopqrstuvwxyz0123456789'), 'abcdefghijklmnopqrstuvwxyz0123456789'],
+    [fake('stripe ', 'sk_', 'live_', 'zyxwvutsrq9876543210'), 'zyxwvutsrq9876543210'],
+    [fake('curl https://hooks.', 'slack.com/services/', 'T0000/B0000/XXXXXXXXXXXX'), 'XXXXXXXXXXXX'],
+  ];
+  for (const [c, secret] of cases) {
+    const r = redact(c);
+    assert.match(r, /\[oculto\]/, c);
+    assert.ok(!r.includes(secret), `${c} → ${r}`);
+  }
+  // Lo normal sigue intacto.
+  for (const ok of ['git push -u origin main', 'mysql -u root -p app', 'monkey: 5', 'keyboard_layout=es', 'npm test -- --pass-with-no-tests']) {
+    assert.equal(redact(ok), ok);
+  }
+});
+
+test('SEC-02: de los ficheros sensibles leídos solo se guarda el tamaño', () => {
+  const content = fake('DATABASE_URL=postgres://u:', 'p@db/app\n', 'RARO=valorsinpatron\n');
+  for (const file of ['/p/.env', '/p/.env.local', '/p/certs/server.pem', '/p/tls.key', '/u/.ssh/id_ed25519', '/u/.npmrc', '/u/.pypirc', '/u/.netrc', '/u/.aws/credentials', '/p/credentials.json']) {
+    const out = minimizePayload('PostToolUse', {
+      tool_name: 'Read', tool_input: { file_path: file },
+      tool_response: { type: 'text', file: { filePath: file, content } },
+    });
+    assert.doesNotMatch(JSON.stringify(out), /valorsinpatron/, file);
+    assert.equal(out.tool_response.stdout_chars, content.length, file);
+  }
+  const normal = minimizePayload('PostToolUse', {
+    tool_name: 'Read', tool_input: { file_path: '/p/src/env.js' },
+    tool_response: { type: 'text', file: { filePath: '/p/src/env.js', content: 'export const x = 1;' } },
+  });
+  assert.equal(normal.tool_response.stdout, 'export const x = 1;');
+});
