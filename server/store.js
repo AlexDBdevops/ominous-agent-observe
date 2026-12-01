@@ -121,7 +121,8 @@ export class Store {
     this.file = null;
     this.fileLines = 0; // líneas en events.jsonl desde la última compactación
     if (dataDir) {
-      fs.mkdirSync(dataDir, { recursive: true });
+      // Solo el dueño puede leer los eventos (comandos, rutas, salidas).
+      fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
       this.file = path.join(dataDir, 'events.jsonl');
       this.load();
     }
@@ -169,7 +170,7 @@ export class Store {
 
   compact() {
     const tmp = this.file + '.tmp';
-    fs.writeFileSync(tmp, this.events.map(({ id, ...rest }) => JSON.stringify(rest) + '\n').join(''));
+    fs.writeFileSync(tmp, this.events.map(({ id, ...rest }) => JSON.stringify(rest) + '\n').join(''), { mode: 0o600 });
     fs.renameSync(tmp, this.file);
     this.fileLines = this.events.length;
   }
@@ -182,7 +183,7 @@ export class Store {
     list.push(ev);
     if (persist && this.file) {
       const { id, ...rest } = ev;
-      fs.appendFileSync(this.file, JSON.stringify(rest) + '\n');
+      fs.appendFileSync(this.file, JSON.stringify(rest) + '\n', { mode: 0o600 });
       this.fileLines++;
     }
     if (this.events.length > this.maxEvents) this.evictOldest();

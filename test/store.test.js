@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Store, normalize } from '../server/store.js';
 import { createApp } from '../server/app.js';
+import { TokenStore } from '../server/tokens.js';
 
 let server, base, dataDir;
 
@@ -118,5 +119,27 @@ test('load lee por partes y conserva solo las últimas maxEvents líneas, en ord
     assert.equal(store.events.at(-1).payload.pad, pad);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// SEC-13
+test('el directorio de datos y sus ficheros solo los puede leer su dueño', { skip: process.platform === 'win32' }, () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'observe-perm-'));
+  const old = process.umask(0o022);
+  try {
+    const dir = path.join(parent, 'data');
+    const mode = (f) => fs.statSync(f).mode & 0o777;
+    const store = new Store({ dataDir: dir, maxEvents: 10 });
+    store.insert({ ts: Date.now(), sessionId: 's', agentId: 's', hookName: 'Stop', payload: {} });
+    assert.equal(mode(dir), 0o700);
+    assert.equal(mode(path.join(dir, 'events.jsonl')), 0o600);
+    store.compact();
+    assert.equal(mode(path.join(dir, 'events.jsonl')), 0o600);
+    const tokens = new TokenStore({ dataDir: dir });
+    tokens.set({ sessionId: 's', byTool: {}, totals: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, messages: 1 } });
+    assert.equal(mode(path.join(dir, 'tokens.json')), 0o600);
+  } finally {
+    process.umask(old);
+    fs.rmSync(parent, { recursive: true, force: true });
   }
 });

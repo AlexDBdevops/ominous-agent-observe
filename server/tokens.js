@@ -78,7 +78,7 @@ export class TokenStore {
   save() {
     if (!this.file) return;
     const tmp = this.file + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.bySession)));
+    fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.bySession)), { mode: 0o600 });
     fs.renameSync(tmp, this.file);
   }
 }
