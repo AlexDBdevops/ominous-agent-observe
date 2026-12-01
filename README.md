@@ -32,46 +32,42 @@ Con el container arrancado:
 npm run hooks:install
 ```
 
-Añade a `~/.claude/settings.json` los hooks que alimentan la vista, sin tocar los que ya tengas, y guarda antes una copia de seguridad (`settings.json.bak-…`). Instalarlo dos veces no duplica nada. Las sesiones nuevas de Claude Code ya aparecen en la vista.
+Añade a `~/.claude/settings.json` los hooks que alimentan la vista, sin tocar los que ya tengas, y guarda antes una copia de seguridad (`settings.json.bak-…`, con los mismos permisos que el original y solo las 5 más recientes). Instalarlo dos veces no duplica nada. Las sesiones nuevas de Claude Code ya aparecen en la vista.
 
-- **Eventos**: un hook `http` por evento (`SessionStart`, `PreToolUse`, `PostToolUse`, `Stop`, `SubagentStart`…) que manda el payload a `POST /api/hooks`.
-- **Tokens**: en `PostToolUse`, `Stop` y `SubagentStop`, un hook `command` en segundo plano (`"async": true`, Claude no espera a que termine) que ejecuta `hooks/observe-tokens.mjs` (se copia a `~/.claude/hooks/`, así que sigue funcionando aunque muevas el repo). Ver más abajo.
+- **Eventos**: en cada evento (`SessionStart`, `PreToolUse`, `PostToolUse`, `Stop`, `SubagentStart`…), un hook `command` en segundo plano (`"async": true`) que ejecuta `hooks/observe-events.mjs` y manda el payload a `POST /api/hooks`. El script descarta la respuesta y no escribe nada en stdout, así que observe solo mira: no puede aprobar herramientas ni meter contexto en la sesión, aunque otro proceso ocupe el puerto.
+- **Tokens**: en `PostToolUse`, `Stop` y `SubagentStop`, un hook `command` en segundo plano que ejecuta `hooks/observe-tokens.mjs`. Ver más abajo.
 
-Otras opciones: `node scripts/hooks.mjs install --dry-run` enseña qué cambiaría sin escribir nada; `--url http://127.0.0.1:5000` usa otro puerto; `CLAUDE_CONFIG_DIR` cambia la carpeta de Claude Code. Para quitarlo todo: `npm run hooks:uninstall`.
+Los dos scripts se copian a `~/.claude/hooks/`, así que siguen funcionando aunque muevas el repo. Si tenías hooks `http` de una versión anterior (los que apuntan a `/api/hooks`), `hooks:install` los quita y los cambia por los nuevos.
+
+Otras opciones: `node scripts/hooks.mjs install --dry-run` enseña qué cambiaría sin escribir nada; `--url http://127.0.0.1:5000` usa otro puerto (`http` solo hacia `127.0.0.1`, `localhost` o `[::1]`; para otro host hace falta `https`); `--token <token>` hace que los hooks manden `Authorization: Bearer <token>` (se guarda en `~/.claude/hooks/.observe-token`, solo legible por tu usuario, y no en `settings.json`; `OBSERVE_TOKEN` lo sustituye); `CLAUDE_CONFIG_DIR` cambia la carpeta de Claude Code. Para quitarlo todo, también los hooks `http` antiguos: `npm run hooks:uninstall`, que avisa de las copias de seguridad que quedan (pueden tener secretos de `env`).
 
 <details>
 <summary>Configuración a mano (sin el instalador)</summary>
 
-En `~/.claude/settings.json` (todas las sesiones) o en `.claude/settings.json` de un proyecto:
+En `~/.claude/settings.json` (todas las sesiones) o en `.claude/settings.json` de un proyecto, con `E` = `{ "type": "command", "command": "node \"/ruta/a/ominous-observe-events.mjs\" http://127.0.0.1:4982", "async": true }` y `T` = `{ "type": "command", "command": "node \"/ruta/a/ominous-observe-tokens.mjs\" http://127.0.0.1:4982", "async": true }`:
 
 ```json
 {
   "hooks": {
-    "SessionStart":       [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:4982/api/hooks", "timeout": 2 }] }],
-    "SessionEnd":         [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:4982/api/hooks", "timeout": 2 }] }],
-    "UserPromptSubmit":   [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:4982/api/hooks", "timeout": 2 }] }],
-    "InstructionsLoaded": [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:4982/api/hooks", "timeout": 2 }] }],
-    "PreToolUse":         [{ "matcher": "*", "hooks": [{ "type": "http", "url": "http://127.0.0.1:4982/api/hooks", "timeout": 2 }] }],
-    "PostToolUse":        [{ "matcher": "*", "hooks": [{ "type": "http", "url": "http://127.0.0.1:4982/api/hooks", "timeout": 2 }] }],
-    "PostToolUseFailure": [{ "matcher": "*", "hooks": [{ "type": "http", "url": "http://127.0.0.1:4982/api/hooks", "timeout": 2 }] }],
-    "Stop": [{ "hooks": [
-      { "type": "http", "url": "http://127.0.0.1:4982/api/hooks", "timeout": 2 },
-      { "type": "command", "command": "node \"/ruta/a/ominous-observe-tokens.mjs\" http://127.0.0.1:4982", "timeout": 10 }
-    ] }],
-    "SubagentStart":      [{ "hooks": [{ "type": "http", "url": "http://127.0.0.1:4982/api/hooks", "timeout": 2 }] }],
-    "SubagentStop": [{ "hooks": [
-      { "type": "http", "url": "http://127.0.0.1:4982/api/hooks", "timeout": 2 },
-      { "type": "command", "command": "node \"/ruta/a/ominous-observe-tokens.mjs\" http://127.0.0.1:4982", "timeout": 10 }
-    ] }]
+    "SessionStart":       [{ "hooks": [E] }],
+    "SessionEnd":         [{ "hooks": [E] }],
+    "UserPromptSubmit":   [{ "hooks": [E] }],
+    "InstructionsLoaded": [{ "hooks": [E] }],
+    "PreToolUse":         [{ "matcher": "*", "hooks": [E] }],
+    "PostToolUse":        [{ "matcher": "*", "hooks": [E] }, { "matcher": "*", "hooks": [T] }],
+    "PostToolUseFailure": [{ "matcher": "*", "hooks": [E] }],
+    "Stop":               [{ "hooks": [E] }, { "hooks": [T] }],
+    "SubagentStart":      [{ "hooks": [E] }],
+    "SubagentStop":       [{ "hooks": [E] }, { "hooks": [T] }]
   }
 }
 ```
 
-Copia `hooks/observe-tokens.mjs` a esa ruta. Si tu versión de Claude Code no admite hooks `http`, usa uno `command` con curl: `curl -s -m 2 -H 'content-type: application/json' --data-binary @- http://127.0.0.1:4982/api/hooks >/dev/null 2>&1 || true`.
+Copia `hooks/observe-events.mjs` y `hooks/observe-tokens.mjs` a esas rutas. No uses hooks `http`: Claude Code obedece su respuesta.
 
 </details>
 
-El servidor responde `{}` a los hooks: no bloquea ni modifica nada de la sesión. Si el container está parado, los hooks fallan en silencio y la sesión sigue.
+Los hooks nunca esperan al servidor ni leen su respuesta. Si el container está parado, fallan en silencio y la sesión sigue.
 
 **Duración de cada evento**: la real, con el `duration_ms` que manda `PostToolUse` (Pre y Post se emparejan por `tool_use_id`). Si solo llega el `Pre`, se estima con el siguiente evento y se marca con `~`.
 
@@ -94,7 +90,8 @@ flowchart LR
     HK["observe-tokens.mjs<br/>(hook async)"]
     TR[("transcripts")]
   end
-  CC -- "POST /api/hooks" --> APP
+  CC -. "cada evento" .-> HE["observe-events.mjs<br/>(hook async)"]
+  HE -- "POST /api/hooks" --> APP
   CC -. "tras cada herramienta" .-> HK
   TR --> HK
   HK -- "POST /api/tokens<br/>(solo números)" --> APP
@@ -109,7 +106,7 @@ flowchart LR
   end
 ```
 
-1. Cada hook de Claude Code hace un `POST` con su payload. `privacy.js` se queda solo con lo que enseña la vista y tapa los secretos; `store.js` lo guarda en memoria y lo añade a `events.jsonl`.
+1. En cada evento de Claude Code, `observe-events.mjs` hace en segundo plano un `POST` con su payload y descarta la respuesta. `privacy.js` se queda solo con lo que enseña la vista y tapa los secretos; `store.js` lo guarda en memoria y lo añade a `events.jsonl`.
 2. El servidor reenvía cada evento por SSE a las pestañas abiertas.
 3. Tras cada herramienta, en segundo plano, `observe-tokens.mjs` lee lo nuevo del transcript en tu equipo y manda solo los números de tokens; el servidor los valida, los guarda en `tokens.json` y avisa por SSE.
 4. La vista pide el resto (sesiones, eventos, tokens) por la API y `derive.js` lo convierte en filas, carriles y el árbol. Es lógica pura, sin DOM, y la usan también el servidor y los tests.
@@ -121,6 +118,7 @@ flowchart LR
 | `server/store.js` | Eventos en memoria por sesión, con límite y caducidad, y persistencia en JSONL |
 | `server/privacy.js` | Qué se guarda de cada evento y tapado de secretos |
 | `server/tokens.js` | Valida y guarda los tokens que manda el hook |
+| `hooks/observe-events.mjs` | Hook del equipo: reenvía cada evento sin dejar que la respuesta llegue a Claude Code |
 | `hooks/observe-tokens.mjs` | Hook del equipo: tokens por herramienta a partir del transcript |
 | `scripts/hooks.mjs` | Instala y quita los hooks en `settings.json` |
 | `public/derive.js` | Emparejado Pre/Post, duraciones, carriles de actividad, resumen y disposición del árbol |

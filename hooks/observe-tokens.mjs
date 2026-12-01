@@ -154,9 +154,14 @@ async function main() {
   if (!hook.session_id || typeof file !== 'string' || !/\.jsonl$/i.test(file) || !/[\\/]\.claude[\\/]projects[\\/]/i.test(file)) return;
   const { byTool, totals } = sessionTokens(file);
   if (!totals.messages) return;
+  const headers = { 'content-type': 'application/json' };
+  // Token del servidor (lo deja `hooks:install --token`): OBSERVE_TOKEN o .observe-token junto al script.
+  let token = process.env.OBSERVE_TOKEN;
+  if (!token) try { token = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '.observe-token'), 'utf8'); } catch {}
+  if (token?.trim()) headers.authorization = `Bearer ${token.trim()}`;
   await fetch(base + '/api/tokens', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers,
     body: JSON.stringify({ session_id: hook.session_id, byTool, totals }),
     signal: AbortSignal.timeout(3000),
   });
