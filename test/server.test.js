@@ -105,10 +105,32 @@ test('sirve la vista y bloquea path traversal', async () => {
   assert.notEqual(evil.status, 200);
 });
 
-test('recorta strings enormes', async () => {
+test('en modo mínimo recorta la salida de una herramienta a 2000 caracteres', async () => {
   await post('/api/hooks', { session_id: 'big', hook_event_name: 'PostToolUse', tool_name: 'Read', tool_response: 'x'.repeat(100000) });
   const d = await (await fetch(base + '/api/sessions/big/events')).json();
-  assert.ok(d.events[0].payload.tool_response.length < 20000);
+  assert.ok(d.events[0].payload.tool_response.length <= 2100);
+});
+
+test('QA-13: en modo completo recorta cada string a 16 KB, también dentro de arrays y objetos', async () => {
+  const app = await startApp({ detail: 'completo' });
+  try {
+    const huge = 'x'.repeat(100000);
+    const r = await fetch(app.url + '/api/hooks', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ session_id: 'bigfull', hook_event_name: 'PreToolUse', tool_name: 'Write',
+        tool_input: { content: huge, edits: [{ old_string: huge, nested: [huge] }] } }),
+    });
+    assert.equal(r.status, 200);
+    const d = await (await fetch(app.url + '/api/sessions/bigfull/events')).json();
+    const input = d.events[0].payload.tool_input;
+    const suffix = `… [+${100000 - 16 * 1024} car.]`;
+    for (const s of [input.content, input.edits[0].old_string, input.edits[0].nested[0]]) {
+      assert.equal(s.length, 16 * 1024 + suffix.length);
+      assert.ok(s.endsWith(suffix));
+    }
+  } finally {
+    app.stop();
+  }
 });
 
 test('Store descarta los eventos más antiguos por lotes y mantiene las sesiones coherentes', () => {
