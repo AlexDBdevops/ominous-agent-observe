@@ -1,6 +1,7 @@
 // Almacén de eventos: en memoria + volcado append-only a JSONL.
 import fs from 'node:fs';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { minimizePayload } from './privacy.js';
 
 const MAX_STRING = 16 * 1024;
@@ -65,6 +66,48 @@ export function normalize(body, now = Date.now(), { detail = 'minimo' } = {}) {
 }
 
 const DAY = 86400e3;
+const READ_CHUNK = 1024 * 1024;
+// Una línea más larga que esto no la ha escrito el servidor: se descarta.
+const MAX_LINE = 32 * 1024 * 1024;
+
+/**
+ * Lee un JSONL por partes y devuelve solo sus últimas `keep` líneas no vacías,
+ * sin cargar el fichero entero en un único string. `skipped` indica si se
+ * descartaron líneas (por no caber o por demasiado largas).
+ */
+function tailLines(file, keep) {
+  const fd = fs.openSync(file, 'r');
+  const buf = Buffer.alloc(READ_CHUNK);
+  const decoder = new StringDecoder('utf8');
+  let lines = [];
+  let skipped = false;
+  let rest = '';
+  let oversize = false;
+  const push = (line) => {
+    if (!line.trim()) return;
+    lines.push(line);
+    // Se recorta por lotes para no desplazar el array en cada línea.
+    if (lines.length >= keep * 2) { lines = lines.slice(-keep); skipped = true; }
+  };
+  try {
+    let n;
+    while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
+      const parts = (rest + decoder.write(buf.subarray(0, n))).split('\n');
+      rest = parts.pop();
+      for (const part of parts) {
+        if (oversize) { oversize = false; continue; } // final de una línea ya descartada
+        push(part);
+      }
+      if (rest.length > MAX_LINE) { rest = ''; oversize = true; skipped = true; }
+    }
+    rest += decoder.end();
+    if (!oversize) push(rest);
+  } finally {
+    fs.closeSync(fd);
+  }
+  if (lines.length > keep) { lines = lines.slice(-keep); skipped = true; }
+  return { lines, skipped };
+}
 
 export class Store {
   constructor({ dataDir = null, maxEvents = 50000, retentionDays = 14, detail = 'minimo' } = {}) {
@@ -76,6 +119,7 @@ export class Store {
     this.maxEvents = maxEvents;
     this.listeners = new Set();
     this.file = null;
+    this.fileLines = 0; // líneas en events.jsonl desde la última compactación
     if (dataDir) {
       fs.mkdirSync(dataDir, { recursive: true });
       this.file = path.join(dataDir, 'events.jsonl');
@@ -85,11 +129,11 @@ export class Store {
 
   load() {
     if (!fs.existsSync(this.file)) return;
-    const lines = fs.readFileSync(this.file, 'utf8').split('\n').filter((l) => l.trim());
-    const since = this.retentionMs ? Date.now() - this.retentionMs : 0;
-    let dropped = lines.length > this.maxEvents;
     // Solo caben maxEvents en memoria: los anteriores ni se procesan.
-    for (const line of lines.slice(-this.maxEvents)) {
+    const { lines, skipped } = tailLines(this.file, this.maxEvents);
+    const since = this.retentionMs ? Date.now() - this.retentionMs : 0;
+    let dropped = skipped;
+    for (const line of lines) {
       let rec;
       try { rec = JSON.parse(line); } catch { dropped = true; continue; } // línea cortada a mitad de escritura
       if (rec.ts < since) { dropped = true; continue; }
@@ -101,6 +145,7 @@ export class Store {
     // Se reescribe el fichero con lo que queda: sin caducados, sin lo que no
     // cabe en memoria y, por defecto, con los payloads reducidos.
     if (dropped || this.detail !== 'completo') this.compact();
+    else this.fileLines = this.events.length;
   }
 
   /** Quita los eventos más antiguos que la retención y reescribe el fichero. */
@@ -126,6 +171,7 @@ export class Store {
     const tmp = this.file + '.tmp';
     fs.writeFileSync(tmp, this.events.map(({ id, ...rest }) => JSON.stringify(rest) + '\n').join(''));
     fs.renameSync(tmp, this.file);
+    this.fileLines = this.events.length;
   }
 
   insert(rec, persist = true) {
@@ -137,8 +183,12 @@ export class Store {
     if (persist && this.file) {
       const { id, ...rest } = ev;
       fs.appendFileSync(this.file, JSON.stringify(rest) + '\n');
+      this.fileLines++;
     }
     if (this.events.length > this.maxEvents) this.evictOldest();
+    // evictOldest solo recorta la memoria: el fichero se reescribe cuando
+    // acumula bastantes líneas de más, para que no crezca sin tope.
+    if (persist && this.file && this.fileLines > this.maxEvents * 1.2) this.compact();
     if (persist) for (const fn of this.listeners) fn(ev);
     return ev;
   }

@@ -87,3 +87,36 @@ test('prune poda lo caducado aunque el primer evento tenga fecha futura', () => 
   assert.equal(store.prune(now), 1);
   assert.deepEqual(store.sessionIds().sort(), ['futuro', 'nuevo']);
 });
+
+// SEC-09
+test('events.jsonl no crece sin tope: se compacta al pasar de 1,2 × maxEvents líneas', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'observe-compact-'));
+  try {
+    const store = new Store({ dataDir: dir, maxEvents: 10 });
+    for (let i = 0; i < 100; i++) store.insert({ ts: Date.now(), sessionId: 's', agentId: 's', hookName: 'Stop', payload: {} });
+    const lines = fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8').trim().split('\n');
+    assert.ok(lines.length <= 12, `el fichero tiene ${lines.length} líneas`);
+    assert.equal(new Store({ dataDir: dir, maxEvents: 10 }).events.at(-1).ts, store.events.at(-1).ts);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('load lee por partes y conserva solo las últimas maxEvents líneas, en orden', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'observe-load-'));
+  try {
+    const now = Date.now();
+    // Más de 1 MB, para que las líneas crucen el límite entre lecturas, con
+    // caracteres de varios bytes y una línea cortada al final.
+    const pad = 'ñ'.repeat(500);
+    const recs = Array.from({ length: 3000 }, (_, i) => JSON.stringify({ ts: now, sessionId: `s${i}`, agentId: 'a', hookName: 'Stop', payload: { pad } }));
+    fs.writeFileSync(path.join(dir, 'events.jsonl'), recs.join('\n') + '\n{"ts":');
+    const store = new Store({ dataDir: dir, maxEvents: 100, detail: 'completo' });
+    assert.equal(store.events.length, 99);
+    assert.equal(store.events[0].sessionId, 's2901');
+    assert.equal(store.events.at(-1).sessionId, 's2999');
+    assert.equal(store.events.at(-1).payload.pad, pad);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
