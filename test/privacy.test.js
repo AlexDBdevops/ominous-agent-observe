@@ -126,7 +126,7 @@ test('SEC-02: redact tapa también claves de .env, credenciales de CLI y tokens 
     assert.ok(!r.includes(secret), `${c} → ${r}`);
   }
   // Lo normal sigue intacto.
-  for (const ok of ['git push -u origin main', 'mysql -u root -p app', 'monkey: 5', 'keyboard_layout=es', 'npm test -- --pass-with-no-tests']) {
+  for (const ok of ['git push -u origin main', 'mysql -u root -p app', 'monkey: 5', 'keyboard_layout=es', 'npm test -- --pass-with-no-tests', 'docker run -u 1000:1000 alpine id', 'useradd -u 1001 app']) {
     assert.equal(redact(ok), ok);
   }
 });
@@ -146,4 +146,22 @@ test('SEC-02: de los ficheros sensibles leídos solo se guarda el tamaño', () =
     tool_response: { type: 'text', file: { filePath: '/p/src/env.js', content: 'export const x = 1;' } },
   });
   assert.equal(normal.tool_response.stdout, 'export const x = 1;');
+});
+
+test('los ficheros de código con nombres parecidos no se ocultan', () => {
+  for (const file of ['/p/.env.example', '/p/.env.sample', '/p/src/.environment.ts', '/p/src/id_utils.js', '/p/src/id_card.tsx',
+    '/u/.ssh/id_ed25519.pub', '/p/src/CredentialsForm.tsx', '/p/pkg/credentials_test.go', '/p/keyboard.js']) {
+    const out = minimizePayload('PostToolUse', {
+      tool_name: 'Read', tool_input: { file_path: file },
+      tool_response: { type: 'text', file: { filePath: file, content: 'contenido normal' } },
+    });
+    assert.equal(out.tool_response.stdout, 'contenido normal', file);
+  }
+  for (const file of ['/u/.ssh/id_rsa', '/u/.git-credentials', '/p/.credentials.json', '/p/cert.p12']) {
+    const out = minimizePayload('PostToolUse', {
+      tool_name: 'Read', tool_input: { file_path: file },
+      tool_response: { type: 'text', file: { filePath: file, content: 'contenido normal' } },
+    });
+    assert.equal(out.tool_response.stdout_chars, 'contenido normal'.length, file);
+  }
 });

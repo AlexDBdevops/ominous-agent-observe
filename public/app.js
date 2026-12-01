@@ -62,8 +62,25 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const now = () => Date.now() + state.serverOffset;
 const hhmmss = (ts) => new Date(ts).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 
+// El servidor exige OBSERVE_TOKEN y este navegador no lo tiene: se explica
+// cómo entrar en vez de enseñar una vista vacía.
+function showAuthNotice() {
+  if (state.authRequired) return;
+  state.authRequired = true;
+  const box = document.createElement('div');
+  box.className = 'auth-notice';
+  box.setAttribute('role', 'alert');
+  const title = document.createElement('strong');
+  title.textContent = 'Este observe exige token.';
+  const code = document.createElement('code');
+  code.textContent = `${location.origin}/?token=<OBSERVE_TOKEN>`;
+  box.append(title, ' Ábrelo una vez con ', code, '; el token se guarda en una cookie y desaparece de la URL.');
+  document.body.prepend(box);
+}
+
 async function getJson(url) {
   const r = await fetch(url, { cache: 'no-store' });
+  if (r.status === 401) showAuthNotice();
   if (!r.ok) throw new Error(`${url}: ${r.status}`);
   return r.json();
 }
@@ -529,7 +546,12 @@ function connect() {
     const { sessionId } = JSON.parse(msg.data);
     if (sessionId === state.selected) refreshTokens(sessionId);
   });
-  es.onerror = () => { es.close(); setTimeout(connect, 3000); };
+  es.onerror = () => {
+    es.close();
+    // Sin token no tiene sentido reintentar cada 3 s: se comprueba otra vez y,
+    // si sigue haciendo falta, se para hasta que se recargue con ?token=.
+    getJson('/api/sessions').then(() => setTimeout(connect, 3000), () => { if (!state.authRequired) setTimeout(connect, 3000); });
+  };
   // Al (re)conectar se recarga todo: lo que pasó con el stream caído no llegó.
   es.onopen = () => {
     refreshSessions().catch(console.error);

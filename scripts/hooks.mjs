@@ -30,18 +30,32 @@ export const EVENT_HOOKS = ['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'I
 // Tras cada herramienta (tokens casi en vivo) y al final de cada turno.
 export const TOKEN_HOOKS = ['PostToolUse', 'Stop', 'SubagentStop'];
 const TOOL_HOOKS = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure']);
+// Cierres de sesión, turno y subagente: síncronos (con timeout corto) para que
+// no se pierdan si Claude Code termina sin esperar a los procesos en segundo
+// plano. Siguen sin canal de control: el script no escribe en stdout y sale con 0.
+export const SYNC_EVENT_HOOKS = new Set(['SessionEnd', 'Stop', 'SubagentStop']);
+export const SYNC_TIMEOUT = 5;
 export const SCRIPT_NAME = 'ominous-observe-tokens.mjs';
 export const EVENTS_SCRIPT_NAME = 'ominous-observe-events.mjs';
 export const TOKEN_FILE = '.observe-token';
 // Copias de seguridad de settings.json que se guardan (las más recientes).
 export const KEEP_BACKUPS = 5;
 
-// Hooks http de versiones anteriores (cualquier puerto): se quitan al instalar y al desinstalar.
-const isOldHttp = (h) => h?.type === 'http' && typeof h.url === 'string' && /\/api\/hooks$/.test(h.url);
+// Hooks http de versiones anteriores: se quitan al instalar y al desinstalar,
+// pero solo los de observe (en este equipo, o en la --url indicada). Un hook
+// http de otra herramienta que también acabe en /api/hooks no se toca.
+const isLoopbackUrl = (u) => {
+  try {
+    const host = new URL(u).hostname.replace(/^\[|\]$/g, '');
+    return host === 'localhost' || host === '::1' || /^127(\.\d{1,3}){3}$/.test(host);
+  } catch { return false; }
+};
+const isOldHttpFor = (url) => (h) => h?.type === 'http' && typeof h.url === 'string' && /\/api\/hooks$/.test(h.url)
+  && (isLoopbackUrl(h.url) || (typeof url === 'string' && h.url === url.replace(/\/$/, '') + '/api/hooks'));
 const isCommandFor = (name) => (h) => h?.type === 'command' && typeof h.command === 'string' && h.command.includes(name);
 const isTokensCommand = isCommandFor(SCRIPT_NAME);
 const isEventsCommand = isCommandFor(EVENTS_SCRIPT_NAME);
-const kind = (h) => (isOldHttp(h) ? 'eventos (http)' : isEventsCommand(h) ? 'eventos (command)' : isTokensCommand(h) ? 'tokens (command)' : null);
+const kindFor = (url) => { const isOldHttp = isOldHttpFor(url); return (h) => (isOldHttp(h) ? 'eventos (http)' : isEventsCommand(h) ? 'eventos (command)' : isTokensCommand(h) ? 'tokens (command)' : null); };
 
 /** Comando de un hook (barras normales: vale en bash y en Windows). */
 export const tokenCommand = (scriptPath, url) => `node "${scriptPath.replace(/\\/g, '/')}" ${url}`;
@@ -74,7 +88,8 @@ export function installHooks(settings, { url, scriptPath, eventsPath }) {
   const out = structuredClone(settings ?? {});
   out.hooks ??= {};
   const added = [];
-  removeWhere(out, isOldHttp, (h) => `${kind(h)} antiguo, quitado`, added);
+  const kind = kindFor(url);
+  removeWhere(out, isOldHttpFor(url), (h) => `${kind(h)} antiguo, quitado`, added);
   const ensure = (event, hook, isSame, label) => {
     const groups = (out.hooks[event] ??= []);
     for (const g of groups) {
@@ -90,15 +105,23 @@ export function installHooks(settings, { url, scriptPath, eventsPath }) {
     added.push(`${event}: ${label}`);
   };
   // En segundo plano: Claude sigue trabajando sin esperar y no lee su salida.
-  for (const ev of EVENT_HOOKS) ensure(ev, { type: 'command', command: tokenCommand(eventsPath, url), async: true }, isEventsCommand, 'eventos (command, async)');
+  // Los cierres van síncronos (ver SYNC_EVENT_HOOKS).
+  for (const ev of EVENT_HOOKS) {
+    const sync = SYNC_EVENT_HOOKS.has(ev);
+    const hook = sync
+      ? { type: 'command', command: tokenCommand(eventsPath, url), timeout: SYNC_TIMEOUT }
+      : { type: 'command', command: tokenCommand(eventsPath, url), async: true };
+    ensure(ev, hook, isEventsCommand, sync ? 'eventos (command)' : 'eventos (command, async)');
+  }
   for (const ev of TOKEN_HOOKS) ensure(ev, { type: 'command', command: tokenCommand(scriptPath, url), async: true }, isTokensCommand, 'tokens (command, async)');
   return { settings: out, added };
 }
 
 /** Devuelve { settings, removed } sin los hooks de observe, también los http antiguos. */
-export function uninstallHooks(settings) {
+export function uninstallHooks(settings, { url } = {}) {
   const out = structuredClone(settings ?? {});
   const removed = [];
+  const kind = kindFor(url);
   removeWhere(out, (h) => kind(h) !== null, kind, removed);
   if (out.hooks && !Object.keys(out.hooks).length) delete out.hooks;
   return { settings: out, removed };
@@ -153,7 +176,7 @@ function main() {
     }
   }
 
-  const result = action === 'install' ? installHooks(settings, { url, scriptPath, eventsPath }) : uninstallHooks(settings);
+  const result = action === 'install' ? installHooks(settings, { url, scriptPath, eventsPath }) : uninstallHooks(settings, { url });
   const changes = action === 'install' ? result.added : result.removed;
   console.log(`${settingsFile}`);
   console.log(changes.length ? changes.map((c) => `  ${/quitado$/.test(c) || action !== 'install' ? '-' : '+'} ${c}`).join('\n') : '  (sin cambios: ya estaba así)');

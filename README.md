@@ -34,7 +34,7 @@ npm run hooks:install
 
 Añade a `~/.claude/settings.json` los hooks que alimentan la vista, sin tocar los que ya tengas, y guarda antes una copia de seguridad (`settings.json.bak-…`, con los mismos permisos que el original y solo las 5 más recientes). Instalarlo dos veces no duplica nada. Las sesiones nuevas de Claude Code ya aparecen en la vista.
 
-- **Eventos**: en cada evento (`SessionStart`, `PreToolUse`, `PostToolUse`, `Stop`, `SubagentStart`…), un hook `command` en segundo plano (`"async": true`) que ejecuta `hooks/observe-events.mjs` y manda el payload a `POST /api/hooks`. El script descarta la respuesta y no escribe nada en stdout, así que observe solo mira: no puede aprobar herramientas ni meter contexto en la sesión, aunque otro proceso ocupe el puerto.
+- **Eventos**: en cada evento (`SessionStart`, `PreToolUse`, `PostToolUse`, `Stop`, `SubagentStart`…), un hook `command` que ejecuta `hooks/observe-events.mjs` y manda el payload a `POST /api/hooks`. Va en segundo plano (`"async": true`), salvo en `SessionEnd`, `Stop` y `SubagentStop`, que son síncronos con un timeout de 5 s para que el cierre no se pierda si Claude Code termina sin esperar. El script descarta la respuesta y no escribe nada en stdout, así que observe solo mira: no puede aprobar herramientas ni meter contexto en la sesión, aunque otro proceso ocupe el puerto.
 - **Tokens**: en `PostToolUse`, `Stop` y `SubagentStop`, un hook `command` en segundo plano que ejecuta `hooks/observe-tokens.mjs`. Ver más abajo.
 
 Los dos scripts se copian a `~/.claude/hooks/`, así que siguen funcionando aunque muevas el repo. Si tenías hooks `http` de una versión anterior (los que apuntan a `/api/hooks`), `hooks:install` los quita y los cambia por los nuevos.
@@ -44,21 +44,21 @@ Otras opciones: `node scripts/hooks.mjs install --dry-run` enseña qué cambiar�
 <details>
 <summary>Configuración a mano (sin el instalador)</summary>
 
-En `~/.claude/settings.json` (todas las sesiones) o en `.claude/settings.json` de un proyecto, con `E` = `{ "type": "command", "command": "node \"/ruta/a/ominous-observe-events.mjs\" http://127.0.0.1:4982", "async": true }` y `T` = `{ "type": "command", "command": "node \"/ruta/a/ominous-observe-tokens.mjs\" http://127.0.0.1:4982", "async": true }`:
+En `~/.claude/settings.json` (todas las sesiones) o en `.claude/settings.json` de un proyecto, con `E` = `{ "type": "command", "command": "node \"/ruta/a/ominous-observe-events.mjs\" http://127.0.0.1:4982", "async": true }` y `S` = lo mismo que `E` pero con `"timeout": 5` en vez de `"async": true`, y `T` = `{ "type": "command", "command": "node \"/ruta/a/ominous-observe-tokens.mjs\" http://127.0.0.1:4982", "async": true }`:
 
 ```json
 {
   "hooks": {
     "SessionStart":       [{ "hooks": [E] }],
-    "SessionEnd":         [{ "hooks": [E] }],
+    "SessionEnd":         [{ "hooks": [S] }],
     "UserPromptSubmit":   [{ "hooks": [E] }],
     "InstructionsLoaded": [{ "hooks": [E] }],
     "PreToolUse":         [{ "matcher": "*", "hooks": [E] }],
     "PostToolUse":        [{ "matcher": "*", "hooks": [E] }, { "matcher": "*", "hooks": [T] }],
     "PostToolUseFailure": [{ "matcher": "*", "hooks": [E] }],
-    "Stop":               [{ "hooks": [E] }, { "hooks": [T] }],
+    "Stop":               [{ "hooks": [S] }, { "hooks": [T] }],
     "SubagentStart":      [{ "hooks": [E] }],
-    "SubagentStop":       [{ "hooks": [E] }, { "hooks": [T] }]
+    "SubagentStop":       [{ "hooks": [S] }, { "hooks": [T] }]
   }
 }
 ```
@@ -138,7 +138,7 @@ Ve lo que hacen tus sesiones (comandos, rutas y salidas), así que está pensado
 - **Sin acceso a tus conversaciones.** El container no monta nada de tu equipo. Los tokens llegan como números desde el hook, y el servidor rechaza cualquier campo que no lo sea.
 - **Datos mínimos.** Por defecto solo guarda lo que se ve, con los secretos habituales tapados y sin el contenido de los ficheros que se escriben. Los eventos caducan a los 14 días.
 - **Container endurecido.** Sistema de archivos de solo lectura (salvo `/data` y `/tmp`), sin capacidades de Linux, `no-new-privileges` y usuario `node`. La imagen no lleva npm, npx, yarn ni corepack. Cada PR pasa gitleaks y Trivy; con el repo público, también CodeQL, y el ruleset bloquea la fusión si deja alertas de seguridad altas o críticas.
-- **Límites.** Cuerpos de hasta 1 MB, un máximo de eventos en memoria (`OBSERVE_MAX_EVENTS`) y 20 clientes en `/api/stream`; uno que acumula más de 1 MB sin leer se desconecta.
+- **Límites.** Cuerpos de hasta 2 MB, un máximo de eventos en memoria (`OBSERVE_MAX_EVENTS`) y 20 clientes en `/api/stream`; uno que acumula más de 1 MB sin leer se desconecta.
 
 ## Desarrollo
 

@@ -6,7 +6,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { installHooks, uninstallHooks, isAllowedUrl, EVENT_HOOKS, TOKEN_HOOKS, SCRIPT_NAME, EVENTS_SCRIPT_NAME } from '../scripts/hooks.mjs';
+import { installHooks, uninstallHooks, isAllowedUrl, EVENT_HOOKS, TOKEN_HOOKS, SYNC_EVENT_HOOKS, SYNC_TIMEOUT, SCRIPT_NAME, EVENTS_SCRIPT_NAME } from '../scripts/hooks.mjs';
 
 const url = 'http://127.0.0.1:4982';
 const scriptPath = '/home/u/.claude/hooks/' + SCRIPT_NAME;
@@ -49,7 +49,11 @@ test('install añade eventos y tokens sin tocar lo demás ni duplicar', () => {
     assert.equal(hooks.filter((h) => h.type === 'http').length, 0, `sin hooks http en ${ev}`);
     const evs = hooks.filter((h) => h.type === 'command' && h.command.includes(EVENTS_SCRIPT_NAME));
     assert.equal(evs.length, 1, `un solo hook de eventos en ${ev}`);
-    assert.deepEqual(evs[0], { type: 'command', command: `node "${eventsPath}" ${url}`, async: true });
+    // Los cierres van síncronos para no perderse al terminar la sesión.
+    const expected = SYNC_EVENT_HOOKS.has(ev)
+      ? { type: 'command', command: `node "${eventsPath}" ${url}`, timeout: SYNC_TIMEOUT }
+      : { type: 'command', command: `node "${eventsPath}" ${url}`, async: true };
+    assert.deepEqual(evs[0], expected, ev);
   }
   for (const ev of TOKEN_HOOKS) {
     const tok = settings.hooks[ev].flatMap((g) => g.hooks).filter((h) => h.type === 'command' && h.command.includes(SCRIPT_NAME));
@@ -93,6 +97,34 @@ test('install pone al día el hook de tokens de una versión anterior sin duplic
   assert.equal(tok.async, true);
   assert.equal(tok.timeout, undefined);
   assert.ok(added.includes('Stop: tokens (command, async), actualizado'));
+});
+
+test('SessionEnd, Stop y SubagentStop se instalan síncronos; el resto, en segundo plano', () => {
+  const { settings } = installHooks({}, opts);
+  for (const ev of ['SessionEnd', 'Stop', 'SubagentStop']) {
+    const h = settings.hooks[ev].flatMap((g) => g.hooks).find((x) => x.command.includes(EVENTS_SCRIPT_NAME));
+    assert.equal(h.async, undefined, ev);
+    assert.ok(h.timeout > 0 && h.timeout <= 10, ev);
+  }
+  for (const ev of ['PreToolUse', 'PostToolUse', 'UserPromptSubmit']) {
+    const h = settings.hooks[ev].flatMap((g) => g.hooks).find((x) => x.command.includes(EVENTS_SCRIPT_NAME));
+    assert.equal(h.async, true, ev);
+  }
+});
+
+test('la migración solo quita hooks http de observe, no los de otras herramientas', () => {
+  const other = { type: 'http', url: 'https://otra-herramienta.example.com/api/hooks', timeout: 2 };
+  const lan = { type: 'http', url: 'http://192.168.1.20:4982/api/hooks', timeout: 2 };
+  const s = { hooks: { Stop: [{ hooks: [other, lan, { type: 'http', url: 'http://localhost:4982/api/hooks' }] }] } };
+  const installed = installHooks(s, opts).settings.hooks.Stop.flatMap((g) => g.hooks);
+  assert.ok(installed.some((h) => h.url === other.url), 'el hook de otra herramienta sigue');
+  assert.ok(installed.some((h) => h.url === lan.url), 'uno remoto que no es la --url indicada tampoco se toca');
+  assert.ok(!installed.some((h) => h.url === 'http://localhost:4982/api/hooks'), 'el de loopback sí se migra');
+  // Con --url apuntando a ese equipo de la red, sí es nuestro.
+  const viaUrl = installHooks(s, { ...opts, url: 'http://192.168.1.20:4982' }).settings.hooks.Stop.flatMap((g) => g.hooks);
+  assert.ok(!viaUrl.some((h) => h.url === lan.url));
+  const un = uninstallHooks(s).settings.hooks.Stop.flatMap((g) => g.hooks);
+  assert.deepEqual(un.map((h) => h.url), [other.url, lan.url]);
 });
 
 test('SEC-08: http solo hacia loopback; fuera del equipo, https', () => {

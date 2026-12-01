@@ -58,14 +58,20 @@ test('POST /api/events con ids de cientos de KB responde 422 y no guarda nada', 
   assert.ok(!list.sessions.some((s) => s.id === huge));
 });
 
-test('un cuerpo de más de 1 MB se rechaza sin guardarse', async () => {
+test('un cuerpo de más de 2 MB se rechaza sin guardarse', async () => {
   // El servidor corta la conexión al pasar del límite: puede llegar el 413 o
   // un error de socket, pero nunca un 200.
-  const status = await post('/api/hooks', { session_id: 'grande', hook_event_name: 'Stop', relleno: 'x'.repeat(1024 * 1024) })
+  const status = await post('/api/hooks', { session_id: 'grande', hook_event_name: 'Stop', relleno: 'x'.repeat(2 * 1024 * 1024) })
     .then((r) => r.status, () => 'cortada');
   assert.ok(status === 413 || status === 'cortada', `estado inesperado: ${status}`);
   const list = await (await fetch(base + '/api/sessions')).json();
   assert.ok(!list.sessions.some((s) => s.id === 'grande'));
+});
+
+test('un hook legítimo de 1,5 MB (un Write grande) se acepta', async () => {
+  const r = await post('/api/hooks', { session_id: 'write-grande', hook_event_name: 'PostToolUse', tool_name: 'Write',
+    tool_input: { file_path: '/p/a.txt', content: 'x'.repeat(1.5 * 1024 * 1024) } });
+  assert.equal(r.status, 200);
 });
 
 // SEC-11

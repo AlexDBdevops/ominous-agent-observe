@@ -22,13 +22,15 @@ const SECRETS = [
   [/(\bhooks\.slack\.com\/services\/)[A-Za-z0-9/_-]+/gi, `$1${HIDDEN}`],
   [/(\bAuthorization["']?\s*[:=]\s*["']?Basic\s+)[A-Za-z0-9+/]{8,}={0,2}/gi, `$1${HIDDEN}`],
   [/(\s--?(?:password|passwd|pass|token|secret|api[_-]?key|client[_-]?secret)\s+["']?)(?!-)[^\s"']+/gi, `$1${HIDDEN}`],
-  [/(\s(?:-u|--user)[\s=]*["']?[^\s:"'-][^\s:"']*:)[^\s"']+/g, `$1${HIDDEN}`], // curl -u usuario:clave
+  [/(\b(?:curl|wget|http|https|ftp|lftp)\b[^\n]*?\s(?:-u|--user|--http-user)[\s=]*["']?[^\s:"'-][^\s:"']*:)[^\s"']+/g, `$1${HIDDEN}`], // curl -u usuario:clave (no docker -u 1000:1000)
   [/(\bmysql(?:dump|admin)?\b[^\n|;&]*?\s-p)[^\s"']+/g, `$1${HIDDEN}`], // mysql -pclave
   [/(\b[A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|[_-](?:key|pass|pwd|credentials?)(?![a-z]))[A-Za-z0-9_.-]*["']?\s*[=:]\s*["']?)[^\s"'&,;]{4,}/gi, `$1${HIDDEN}`],
 ];
 
 // Ficheros que casi solo contienen secretos: de su contenido solo se guarda el tamaño.
-const SENSITIVE_FILE = /(?:^|[\\/])(?:\.env[^\\/]*|[^\\/]*\.(?:pem|key)|id_[^\\/]*|\.npmrc|\.pypirc|\.netrc|[^\\/]*credentials[^\\/]*)$/i;
+// .env y variantes (no .env.example/.sample/.template/.dist ni .environment.ts),
+// claves, claves SSH privadas (no .pub) y ficheros de credenciales con ese nombre exacto.
+const SENSITIVE_FILE = /(?:^|[\\/])(?:\.env(?:\.(?!(?:example|sample|template|dist)$)[^\\/]+)?|[^\\/]*\.(?:pem|key|p12|pfx)|id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|\.?credentials(?:\.(?:json|ya?ml|toml|ini|xml))?)$/i;
 export const isSensitiveFile = (p) => typeof p === 'string' && SENSITIVE_FILE.test(p);
 
 export function redact(text) {

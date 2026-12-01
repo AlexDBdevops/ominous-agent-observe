@@ -9,7 +9,7 @@ import { sanitizeTokens } from './tokens.js';
 import { summarizeSession, NO_TOKENS } from '../public/derive.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
-const MAX_BODY = 1024 * 1024;
+const MAX_BODY = 2 * 1024 * 1024;
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
