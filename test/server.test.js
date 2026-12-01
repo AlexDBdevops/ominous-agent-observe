@@ -30,7 +30,7 @@ test('normalize acepta payload crudo y sobre de agent-observe', () => {
   assert.equal(raw.sessionId, 's');
   assert.equal(raw.hookName, 'PreToolUse');
   assert.equal(raw.ts, 5);
-  const env = normalize({ agentClass: 'claude-code', sessionId: 's2', agentId: 'a', hookName: 'Stop', cwd: '/y', payload: { session_id: 's2' }, timestamp: 9 });
+  const env = normalize({ agentClass: 'claude-code', sessionId: 's2', agentId: 'a', hookName: 'Stop', cwd: '/y', payload: { session_id: 's2' }, timestamp: 9 }, 10);
   assert.equal(env.sessionId, 's2');
   assert.equal(env.agentId, 'a');
   assert.equal(env.ts, 9);

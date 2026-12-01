@@ -30,6 +30,9 @@ const HOOK_RE = /^[A-Za-z]{1,64}$/;
 const CLASS_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const valid = (re, v) => typeof v === 'string' && re.test(v);
 
+const CLIENT_PAST_MS = 3600e3;
+const CLIENT_FUTURE_MS = 5 * 60e3;
+
 /**
  * Normaliza a un registro interno. Acepta:
  * - el sobre de agent-observe: { agentClass, sessionId, agentId, hookName, cwd, payload, timestamp? }
@@ -46,7 +49,10 @@ export function normalize(body, now = Date.now(), { detail = 'minimo' } = {}) {
   const agentId = (isEnvelope ? body.agentId : null) ?? payload.agent_id ?? sessionId;
   const agentClass = (isEnvelope ? body.agentClass : null) ?? 'claude-code';
   if (!valid(ID_RE, sessionId) || !valid(ID_RE, agentId) || !valid(HOOK_RE, hookName) || !valid(CLASS_RE, agentClass)) return null;
-  const ts = typeof body.timestamp === 'number' ? body.timestamp : now;
+  // El reloj del cliente solo se acepta si está cerca del nuestro: una fecha
+  // muy futura o muy vieja falsearía el orden y la caducidad.
+  const t = body.timestamp;
+  const ts = Number.isFinite(t) && t >= now - CLIENT_PAST_MS && t <= now + CLIENT_FUTURE_MS ? t : now;
   return {
     ts,
     sessionId,
@@ -99,8 +105,11 @@ export class Store {
 
   /** Quita los eventos más antiguos que la retención y reescribe el fichero. */
   prune(now = Date.now()) {
-    if (!this.retentionMs || !this.events.length || this.events[0].ts >= now - this.retentionMs) return 0;
+    if (!this.retentionMs) return 0;
     const since = now - this.retentionMs;
+    // Se mira cada evento, no solo el primero: uno con fecha futura al
+    // principio no debe impedir la poda de los demás.
+    if (!this.events.some((ev) => ev.ts < since)) return 0;
     const before = this.events.length;
     this.events = this.events.filter((ev) => ev.ts >= since);
     this.bySession = new Map();

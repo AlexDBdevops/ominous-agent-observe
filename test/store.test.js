@@ -66,3 +66,24 @@ test('un cuerpo de más de 1 MB se rechaza sin guardarse', async () => {
   const list = await (await fetch(base + '/api/sessions')).json();
   assert.ok(!list.sessions.some((s) => s.id === 'grande'));
 });
+
+// SEC-11
+test('normalize ignora un timestamp del cliente fuera de [now - 1 h, now + 5 min]', () => {
+  const now = 1_700_000_000_000;
+  const at = (timestamp) => normalize({ sessionId: 's', hookName: 'Stop', payload: {}, timestamp }, now).ts;
+  assert.equal(at(9e15), now);
+  assert.equal(at(now + 6 * 60e3), now);
+  assert.equal(at(now - 2 * 3600e3), now);
+  assert.equal(at(now + 60e3), now + 60e3);
+  assert.equal(at(now - 30 * 60e3), now - 30 * 60e3);
+});
+
+test('prune poda lo caducado aunque el primer evento tenga fecha futura', () => {
+  const store = new Store({ retentionDays: 1 });
+  const now = Date.now();
+  store.insert({ ts: 9e15, sessionId: 'futuro', agentId: 'futuro', hookName: 'Stop', payload: {} });
+  store.insert({ ts: now - 3 * 86400e3, sessionId: 'viejo', agentId: 'viejo', hookName: 'Stop', payload: {} });
+  store.insert({ ts: now, sessionId: 'nuevo', agentId: 'nuevo', hookName: 'Stop', payload: {} });
+  assert.equal(store.prune(now), 1);
+  assert.deepEqual(store.sessionIds().sort(), ['futuro', 'nuevo']);
+});
