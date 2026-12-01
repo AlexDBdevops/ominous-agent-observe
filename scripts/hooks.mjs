@@ -12,6 +12,8 @@
 //   herramientas ni meter contexto en la sesión (los hooks `http` sí podían).
 // - Tokens: hook `command` en segundo plano (async) en PostToolUse, Stop y SubagentStop que ejecuta
 //   hooks/observe-tokens.mjs (copiado a ~/.claude/hooks/) y manda solo números.
+// - Los dos importan hooks/ominous-observe-common.mjs (URL, token y stdin), que
+//   se copia con ellos.
 // http solo hacia el propio equipo; para otro host hace falta https.
 // No toca otros hooks, no duplica los que ya existen, quita los `http` de
 // versiones anteriores y guarda una copia de seguridad de settings.json (con
@@ -21,7 +23,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { isAllowedUrl } from '../hooks/observe-events.mjs';
+import { isAllowedUrl } from '../hooks/ominous-observe-common.mjs';
 
 export { isAllowedUrl };
 
@@ -37,6 +39,8 @@ export const SYNC_EVENT_HOOKS = new Set(['SessionEnd', 'Stop', 'SubagentStop']);
 export const SYNC_TIMEOUT = 5;
 export const SCRIPT_NAME = 'ominous-observe-tokens.mjs';
 export const EVENTS_SCRIPT_NAME = 'ominous-observe-events.mjs';
+// Lo que comparten los dos hooks; va con este mismo nombre porque lo importan.
+export const COMMON_SCRIPT_NAME = 'ominous-observe-common.mjs';
 export const TOKEN_FILE = '.observe-token';
 // Copias de seguridad de settings.json que se guardan (las más recientes).
 export const KEEP_BACKUPS = 5;
@@ -157,6 +161,7 @@ function main() {
   const hooksDir = path.join(configDir, 'hooks');
   const scriptPath = path.join(hooksDir, SCRIPT_NAME);
   const eventsPath = path.join(hooksDir, EVENTS_SCRIPT_NAME);
+  const commonPath = path.join(hooksDir, COMMON_SCRIPT_NAME);
   const tokenFile = path.join(hooksDir, TOKEN_FILE);
 
   // Se lee una sola vez y con ese mismo texto se hace la copia de seguridad,
@@ -187,6 +192,7 @@ function main() {
   if (action === 'install') {
     // Los scripts se copian: los hooks siguen funcionando aunque muevas o borres el repo.
     fs.mkdirSync(hooksDir, { recursive: true });
+    fs.copyFileSync(source(COMMON_SCRIPT_NAME), commonPath);
     fs.copyFileSync(source('observe-events.mjs'), eventsPath);
     fs.copyFileSync(source('observe-tokens.mjs'), scriptPath);
     console.log(`  scripts de eventos y tokens → ${hooksDir}`);
@@ -195,7 +201,7 @@ function main() {
       fs.chmodSync(tokenFile, 0o600);
     }
   } else {
-    for (const f of [eventsPath, scriptPath, tokenFile]) {
+    for (const f of [eventsPath, scriptPath, commonPath, tokenFile]) {
       try {
         fs.unlinkSync(f);
         console.log(`  borrado ${f}`);

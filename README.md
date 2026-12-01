@@ -63,7 +63,7 @@ En `~/.claude/settings.json` (todas las sesiones) o en `.claude/settings.json` d
 }
 ```
 
-Copia `hooks/observe-events.mjs` y `hooks/observe-tokens.mjs` a esas rutas. No uses hooks `http`: Claude Code obedece su respuesta.
+Copia `hooks/observe-events.mjs` y `hooks/observe-tokens.mjs` a esas rutas, y `hooks/ominous-observe-common.mjs` a la misma carpeta y con ese mismo nombre (los dos lo importan). No uses hooks `http`: Claude Code obedece su respuesta.
 
 </details>
 
@@ -120,6 +120,7 @@ flowchart LR
 | `server/tokens.js` | Valida y guarda los tokens que manda el hook |
 | `hooks/observe-events.mjs` | Hook del equipo: reenvía cada evento sin dejar que la respuesta llegue a Claude Code |
 | `hooks/observe-tokens.mjs` | Hook del equipo: tokens por herramienta a partir del transcript |
+| `hooks/ominous-observe-common.mjs` | Lo que comparten los dos hooks: URL permitida, token y stdin |
 | `scripts/hooks.mjs` | Instala y quita los hooks en `settings.json` |
 | `public/derive.js` | Emparejado Pre/Post, duraciones, carriles de actividad, resumen y disposición del árbol |
 | `public/app.js` | Interfaz: portada, cabecera, actividad, filtros y tabla |

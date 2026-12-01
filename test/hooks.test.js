@@ -5,8 +5,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { installHooks, uninstallHooks, isAllowedUrl, EVENT_HOOKS, TOKEN_HOOKS, SYNC_EVENT_HOOKS, SYNC_TIMEOUT, SCRIPT_NAME, EVENTS_SCRIPT_NAME } from '../scripts/hooks.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { installHooks, uninstallHooks, isAllowedUrl, EVENT_HOOKS, TOKEN_HOOKS, SYNC_EVENT_HOOKS, SYNC_TIMEOUT, SCRIPT_NAME, EVENTS_SCRIPT_NAME, COMMON_SCRIPT_NAME } from '../scripts/hooks.mjs';
 
 const url = 'http://127.0.0.1:4982';
 const scriptPath = '/home/u/.claude/hooks/' + SCRIPT_NAME;
@@ -14,6 +14,7 @@ const eventsPath = '/home/u/.claude/hooks/' + EVENTS_SCRIPT_NAME;
 const opts = { url, scriptPath, eventsPath };
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'hooks.mjs');
 const EVENTS_HOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'observe-events.mjs');
+const TOKENS_HOOK = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'observe-tokens.mjs');
 
 // Configuración real de alguien: otros hooks, un plugin y uno nuestro (http,
 // de una versión anterior) ya puesto.
@@ -182,6 +183,11 @@ test('el comando instala con copia de seguridad y desinstala, sin tocar el ~/.cl
     assert.ok(after.hooks.SubagentStop);
     assert.ok(fs.existsSync(path.join(dir, 'hooks', SCRIPT_NAME)), 'copia el script de tokens');
     assert.ok(fs.existsSync(path.join(dir, 'hooks', EVENTS_SCRIPT_NAME)), 'copia el script de eventos');
+    // QA-14: los dos hooks importan el módulo común; sin él no arrancarían.
+    assert.ok(fs.existsSync(path.join(dir, 'hooks', COMMON_SCRIPT_NAME)), 'copia el módulo común');
+    for (const f of [EVENTS_SCRIPT_NAME, SCRIPT_NAME]) {
+      execFileSync(process.execPath, ['-e', `import(${JSON.stringify(pathToFileURL(path.join(dir, 'hooks', f)).href)})`]);
+    }
     assert.equal(fs.readFileSync(path.join(dir, 'hooks', '.observe-token'), 'utf8').trim(), 'abc');
     assert.equal(mode(path.join(dir, 'hooks', '.observe-token')), 0o600, 'el token solo lo lee el usuario');
     assert.ok(!JSON.stringify(after).includes('abc'), 'el token no va en settings.json');
@@ -198,6 +204,7 @@ test('el comando instala con copia de seguridad y desinstala, sin tocar el ~/.cl
     assert.match(out, /copias de seguridad/, 'avisa de las copias que quedan');
     assert.ok(!fs.existsSync(path.join(dir, 'hooks', '.observe-tokens-state')), 'borra también el estado del hook');
     assert.ok(!fs.existsSync(path.join(dir, 'hooks', EVENTS_SCRIPT_NAME)));
+    assert.ok(!fs.existsSync(path.join(dir, 'hooks', COMMON_SCRIPT_NAME)));
     assert.ok(!fs.existsSync(path.join(dir, 'hooks', '.observe-token')));
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8')), { model: 'opus', hooks: { PreToolUse: existing.hooks.PreToolUse } });
     assert.ok(!fs.existsSync(path.join(dir, 'hooks', SCRIPT_NAME)));
@@ -235,5 +242,50 @@ test('no escribe nada si settings.json no es JSON válido', () => {
     assert.equal(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8'), '{ roto');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Servidor de prueba que apunta lo que recibe y responde 200.
+async function recorder() {
+  const got = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => { got.push({ url: req.url, auth: req.headers.authorization, body }); res.end('{}'); });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return { got, server, port: server.address().port };
+}
+
+test('QA-14: el hook de tokens tampoco envía a una URL no permitida', async () => {
+  const { got, server, port } = await recorder();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'observe-tok-'));
+  try {
+    const dir = path.join(root, '.claude', 'projects', 'p');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 's1.jsonl');
+    fs.writeFileSync(file, JSON.stringify({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 't1' }], usage: { input_tokens: 1, output_tokens: 2 } } }) + '\n');
+    const payload = JSON.stringify({ session_id: 's1', transcript_path: file });
+    const env = { OBSERVE_TOKENS_STATE: path.join(root, 'state'), OBSERVE_URL: '', OBSERVE_TOKEN: '' };
+
+    // Control: hacia loopback sí llega.
+    const ok = await run(TOKENS_HOOK, [`http://127.0.0.1:${port}`], payload, env);
+    assert.deepEqual([ok.code, ok.stdout], [0, '']);
+    assert.equal(got.length, 1);
+    assert.equal(got[0].url, '/api/tokens');
+
+    // http hacia una dirección que no es loopback (0.0.0.0 llega al propio
+    // equipo en Linux y macOS): isAllowedUrl la rechaza y no se envía nada.
+    const reachable = await fetch(`http://0.0.0.0:${port}/probe`).then(() => true, () => false);
+    got.length = 0;
+    for (const [args, extra] of [[[`http://0.0.0.0:${port}`], {}], [[], { OBSERVE_URL: `http://0.0.0.0:${port}` }]]) {
+      fs.rmSync(env.OBSERVE_TOKENS_STATE, { recursive: true, force: true });
+      const r = await run(TOKENS_HOOK, args, payload, { ...env, ...extra });
+      assert.deepEqual([r.code, r.stdout], [0, '']);
+    }
+    if (reachable) assert.deepEqual(got.filter((g) => g.url !== '/probe'), [], 'no envía nada por http fuera de loopback');
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });

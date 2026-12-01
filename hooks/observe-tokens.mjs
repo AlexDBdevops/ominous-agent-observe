@@ -18,6 +18,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { readStdin, readToken, resolveBase } from './ominous-observe-common.mjs';
 
 /**
  * Tokens de un transcript (.jsonl de Claude Code):
@@ -140,14 +141,10 @@ export function sessionTokens(mainFile) {
   return { byTool, totals };
 }
 
-async function readStdin() {
-  const chunks = [];
-  for await (const c of process.stdin) chunks.push(c);
-  return Buffer.concat(chunks).toString('utf8');
-}
-
 async function main() {
-  const base = (process.argv[2] || process.env.OBSERVE_URL || 'http://127.0.0.1:4982').replace(/\/$/, '');
+  // http solo hacia el propio equipo, como el hook de eventos.
+  const base = resolveBase();
+  if (!base) return;
   const hook = JSON.parse(await readStdin());
   const file = hook.transcript_path;
   // Solo transcripts de Claude Code: nunca se lee otra ruta aunque llegue en el payload.
@@ -156,9 +153,8 @@ async function main() {
   if (!totals.messages) return;
   const headers = { 'content-type': 'application/json' };
   // Token del servidor (lo deja `hooks:install --token`): OBSERVE_TOKEN o .observe-token junto al script.
-  let token = process.env.OBSERVE_TOKEN;
-  if (!token) try { token = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '.observe-token'), 'utf8'); } catch {}
-  if (token?.trim()) headers.authorization = `Bearer ${token.trim()}`;
+  const token = readToken();
+  if (token) headers.authorization = `Bearer ${token}`;
   await fetch(base + '/api/tokens', {
     method: 'POST',
     headers,
