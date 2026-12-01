@@ -44,14 +44,17 @@ test('recibe hooks, lista sesiones y persiste en JSONL', async () => {
   r = await post('/api/events', { agentClass: 'claude-code', sessionId: 'abc12345xyz', agentId: 'abc12345xyz', hookName: 'PreToolUse', cwd: '/p/demo', payload: { tool_name: 'Bash', tool_input: { command: 'ls' } } });
   assert.equal(r.status, 200);
 
+  // El servidor es compartido: se mira solo esta sesión para no depender del orden de los tests.
   const list = await (await fetch(base + '/api/sessions')).json();
-  assert.equal(list.sessions.length, 1);
-  assert.equal(list.sessions[0].title, 'Hola');
+  const mine = list.sessions.filter((s) => s.id === 'abc12345xyz');
+  assert.equal(mine.length, 1);
+  assert.equal(mine[0].title, 'Hola');
 
   const detail = await (await fetch(base + '/api/sessions/abc12345xyz/events')).json();
   assert.equal(detail.events.length, 2);
 
-  const lines = fs.readFileSync(path.join(dataDir, 'events.jsonl'), 'utf8').trim().split('\n');
+  const lines = fs.readFileSync(path.join(dataDir, 'events.jsonl'), 'utf8').trim().split('\n')
+    .filter((l) => JSON.parse(l).sessionId === 'abc12345xyz');
   assert.equal(lines.length, 2);
   const reloaded = new Store({ dataDir });
   assert.equal(reloaded.sessionEvents('abc12345xyz').length, 2);
