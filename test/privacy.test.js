@@ -165,3 +165,36 @@ test('los ficheros de código con nombres parecidos no se ocultan', () => {
     assert.equal(out.tool_response.stdout_chars, 'contenido normal'.length, file);
   }
 });
+
+// Milisegundos que tarda fn en ejecutarse (síncrona).
+const ms = (fn) => { const t = performance.now(); fn(); return performance.now() - t; };
+
+test('QA-02: una salida enorme en una sola línea no bloquea el servidor', () => {
+  // 2 MB (MAX_BODY) en una línea: lo patológico para las regex y lo realista (JSON minificado con URLs).
+  const big = 'a.'.repeat(1024 * 1024);
+  const urls = JSON.stringify(Array.from({ length: 30000 }, (_, i) => `https://x.test/api/v1/item-${i}?ref=abc`));
+  for (const stdout of [big, urls]) {
+    let out;
+    const t = ms(() => { out = minimizePayload('PostToolUse', { tool_name: 'Bash', tool_response: { stdout } }); });
+    assert.ok(t < 100, `minimizePayload tardó ${t.toFixed(0)} ms con ${stdout.length} caracteres`);
+    assert.ok(out.tool_response.stdout.endsWith(`… [+${stdout.length - 2000} car.]`), out.tool_response.stdout.slice(-40));
+  }
+});
+
+test('QA-02: redact no es cuadrática en líneas largas', () => {
+  for (const s of ['a.'.repeat(20000), 'curl http '.repeat(4000), 'x-y.'.repeat(10000)]) {
+    const t = ms(() => redact(s));
+    assert.ok(t < 100, `redact tardó ${t.toFixed(0)} ms con ${s.length} caracteres`);
+  }
+});
+
+test('QA-02: recortar antes de redactar sigue tapando un secreto que cruza el borde', () => {
+  const secret = fake('ghp_', 'abcdefghijklmnopqrstuvwxyz0123456789');
+  for (const pad of [1970, 1990, 1998]) {
+    const out = minimizePayload('PostToolUse', { tool_name: 'Bash', tool_response: { stdout: 'x'.repeat(pad) + ' ' + secret + ' fin'.repeat(5000) } });
+    assert.ok(!out.tool_response.stdout.includes(fake('ghp_', 'a')), `pad ${pad}`);
+  }
+  // Las líneas que sobran se siguen contando.
+  const lines = minimizePayload('PostToolUse', { tool_name: 'Bash', tool_response: { stdout: Array.from({ length: 30 }, (_, i) => `l${i}`).join('\n') } });
+  assert.match(lines.tool_response.stdout, /\n… \(18 líneas más\)$/);
+});

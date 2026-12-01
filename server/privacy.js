@@ -15,16 +15,16 @@ const SECRETS = [
   [/\bAIza[0-9A-Za-z_-]{35}\b/g, HIDDEN],
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, HIDDEN], // JWT
   [/(\bBearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, `$1${HIDDEN}`],
-  [/(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)[^\s@/]+@/gi, `$1${HIDDEN}@`], // usuario:clave@ en URLs
+  [/(\b[a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@]+:)[^\s@/]+@/gi, `$1${HIDDEN}@`], // usuario:clave@ en URLs
   [/\bglpat-[A-Za-z0-9_-]{20,}/g, HIDDEN], // GitLab
   [/\bnpm_[A-Za-z0-9]{36}\b/g, HIDDEN],
   [/\b[rs]k_(?:live|test)_[A-Za-z0-9]{10,}/g, HIDDEN], // Stripe
   [/(\bhooks\.slack\.com\/services\/)[A-Za-z0-9/_-]+/gi, `$1${HIDDEN}`],
   [/(\bAuthorization["']?\s*[:=]\s*["']?Basic\s+)[A-Za-z0-9+/]{8,}={0,2}/gi, `$1${HIDDEN}`],
   [/(\s--?(?:password|passwd|pass|token|secret|api[_-]?key|client[_-]?secret)\s+["']?)(?!-)[^\s"']+/gi, `$1${HIDDEN}`],
-  [/(\b(?:curl|wget|http|https|ftp|lftp)\b[^\n]*?\s(?:-u|--user|--http-user)[\s=]*["']?[^\s:"'-][^\s:"']*:)[^\s"']+/g, `$1${HIDDEN}`], // curl -u usuario:clave (no docker -u 1000:1000)
+  [/(\b(?:curl|wget|http|https|ftp|lftp)\b[^\n]{0,200}?\s(?:-u|--user|--http-user)[\s=]*["']?[^\s:"'-][^\s:"']*:)[^\s"']+/g, `$1${HIDDEN}`], // curl -u usuario:clave (no docker -u 1000:1000)
   [/(\bmysql(?:dump|admin)?\b[^\n|;&]*?\s-p)[^\s"']+/g, `$1${HIDDEN}`], // mysql -pclave
-  [/(\b[A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|[_-](?:key|pass|pwd|credentials?)(?![a-z]))[A-Za-z0-9_.-]*["']?\s*[=:]\s*["']?)[^\s"'&,;]{4,}/gi, `$1${HIDDEN}`],
+  [/(\b[A-Za-z0-9_.-]{0,64}(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|[_-](?:key|pass|pwd|credentials?)(?![a-z]))[A-Za-z0-9_.-]{0,64}["']?\s*[=:]\s*["']?)[^\s"'&,;]{4,}/gi, `$1${HIDDEN}`],
 ];
 
 // Ficheros que casi solo contienen secretos: de su contenido solo se guarda el tamaño.
@@ -49,7 +49,25 @@ export function clip(text, maxChars, maxLines = 12) {
   return out;
 }
 
-const keep = (text, maxChars, maxLines) => (typeof text === 'string' ? clip(redact(text), maxChars, maxLines) : undefined);
+// Margen que se redacta más allá de maxChars para que un secreto cortado en el
+// borde se reconozca entero.
+const REDACT_MARGIN = 512;
+
+// Como clip(redact(text)), pero recortando antes de redactar: las salidas
+// pueden ocupar megas y redact nunca debe ver más de unos KB (QA-02).
+function keep(text, maxChars, maxLines = 12) {
+  if (typeof text !== 'string') return undefined;
+  const lines = text.split('\n');
+  const extraLines = lines.length - maxLines;
+  const head = extraLines > 0 ? lines.slice(0, maxLines).join('\n') : text;
+  const limit = maxChars + REDACT_MARGIN;
+  const cut = Math.max(0, head.length - limit);
+  let out = redact(cut ? head.slice(0, limit) : head);
+  if (extraLines > 0 && !cut) out += `\n… (${extraLines} líneas más)`;
+  const total = out.length + cut;
+  if (total > maxChars) out = out.slice(0, maxChars) + `… [+${total - maxChars} car.]`;
+  return out;
+}
 
 // Campos del payload que usa la vista (además de tool_input y tool_response).
 const PLAIN = ['tool_name', 'tool_use_id', 'duration_ms', 'agent_id', 'agent_type', 'source', 'reason', 'model', 'file_path', 'path', 'memory_type', 'load_reason'];
