@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildRows, buildLanes, packDots, subcommand, classifyTool, summarizeSession, layoutTree, formatDuration, formatTokens } from '../public/derive.js';
+import { buildRows, buildLanes, packDots, subcommand, classifyTool, summarizeSession, layoutTree, formatDuration, formatTokens, mergeEvents } from '../public/derive.js';
 
 let id = 0;
 const ev = (ts, hookName, payload = {}) => ({ id: ++id, ts, sessionId: 's1', agentId: 's1', hookName, cwd: '/p/demo', payload });
@@ -214,4 +214,26 @@ test('QA-11: sin duration_ms y con el Post antes del Pre la duración no es nega
   ], { now: 2000 });
   assert.equal(rows.length, 1);
   assert.equal(rows[0].durationMs, 0);
+});
+
+// QA-01/04/10: tras reiniciar el servidor los id vuelven a empezar. La vista
+// sustituye sus eventos por la instantánea y solo añade lo recibido en vivo
+// desde la reconexión, deduplicado por id.
+const at = (id, name) => ({ id, ts: id * 100, sessionId: 's1', hookName: name, payload: {} });
+
+test('QA-04: mergeEvents usa la instantánea y añade solo lo nuevo en vivo', () => {
+  const snapshot = [at(1, 'a'), at(2, 'b'), at(3, 'c')];
+  const live = [at(3, 'c'), at(4, 'd'), at(4, 'd')]; // el 3 ya viene en la instantánea
+  assert.deepEqual(mergeEvents(snapshot, live).map((e) => e.hookName), ['a', 'b', 'c', 'd']);
+  assert.deepEqual(mergeEvents([], live).map((e) => e.id), [3, 4]);
+  assert.deepEqual(mergeEvents(snapshot, []).map((e) => e.id), [1, 2, 3]);
+});
+
+test('QA-10: tras reiniciar sin dataDir, los eventos viejos no tapan los nuevos con el mismo id', () => {
+  // Antes del reinicio la vista tenía id 1..3; el proceso nuevo empieza otra vez en 1.
+  const before = [at(1, 'viejo1'), at(2, 'viejo2'), at(3, 'viejo3')];
+  const liveAfter = [at(1, 'nuevo1'), at(2, 'nuevo2')];
+  const merged = mergeEvents([], liveAfter);
+  assert.deepEqual(merged.map((e) => e.hookName), ['nuevo1', 'nuevo2']);
+  assert.ok(!merged.some((e) => before.includes(e)));
 });

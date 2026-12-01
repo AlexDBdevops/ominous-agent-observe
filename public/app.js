@@ -1,4 +1,4 @@
-import { COLORS, NO_TOKENS, rowColor, buildRows, buildLanes, packDots, summarizeSession, layoutTree, formatDuration, formatTokens, inputTotal, newInput } from './derive.js';
+import { COLORS, NO_TOKENS, rowColor, buildRows, buildLanes, packDots, summarizeSession, layoutTree, formatDuration, formatTokens, inputTotal, newInput, mergeEvents } from './derive.js';
 
 // Iconos lucide de la maqueta (rocket, file-text, zap, wrench, book-open, file-pen).
 const ICONS = {
@@ -103,20 +103,38 @@ async function select(id, manual = true) {
   state.selected = id;
   state.agent = null;
   state.open.clear();
-  // Vacío al momento: lo que llegue por el stream mientras se pide la
-  // instantánea se guarda aquí y se fusiona después, sin perderse.
   state.events = [];
   await loadEvents(id);
 }
 
-// Pide los eventos de la sesión y los fusiona con los ya recibidos en vivo.
+// Eventos en vivo de la sesión abierta recibidos mientras se pide su
+// instantánea (null: no hay ninguna pendiente).
+let pendingLive = null;
+let loadSeq = 0;
+
+// Pide los eventos de la sesión y los sustituye por la instantánea más lo
+// recibido en vivo desde la petición. Lo anterior se descarta: tras un
+// reinicio del servidor los id no tienen por qué coincidir con los nuevos.
 async function loadEvents(id) {
-  const data = await getJson(`/api/sessions/${encodeURIComponent(id)}/events`);
-  if (state.selected !== id) return;
-  const ids = new Set(data.events.map((e) => e.id));
-  state.events = data.events.concat(state.events.filter((e) => !ids.has(e.id)));
-  state.tokens = data.tokens ?? NO_TOKENS;
-  render();
+  const seq = ++loadSeq;
+  pendingLive = [];
+  let data = null, error = null;
+  try {
+    data = await getJson(`/api/sessions/${encodeURIComponent(id)}/events`);
+  } catch (err) {
+    error = err;
+  }
+  if (seq !== loadSeq) { if (error) throw error; return; } // la manda una petición posterior
+  const live = pendingLive;
+  pendingLive = null;
+  if (state.selected === id) {
+    // Sin instantánea (p. ej. el servidor reiniciado aún no conoce la sesión)
+    // queda solo lo recibido en vivo, para no seguir con id de otro proceso.
+    state.events = mergeEvents(data?.events ?? [], live);
+    if (data) state.tokens = data.tokens ?? NO_TOKENS;
+    render();
+  }
+  if (error) throw error;
 }
 
 function goHome(push = true) {
@@ -534,10 +552,14 @@ function connect() {
   const es = new EventSource('/api/stream');
   es.addEventListener('hook', (msg) => {
     const ev = JSON.parse(msg.data);
-    // Puede llegar también en la instantánea de loadEvents: no se duplica.
-    if (ev.sessionId === state.selected && !state.events.some((e) => e.id === ev.id)) {
-      state.events.push(ev);
-      scheduleRender();
+    // Con una instantánea pendiente se guarda aparte y se fusiona al llegar;
+    // si no, se añade sin repetir id (dentro de un mismo proceso son estables).
+    if (ev.sessionId === state.selected) {
+      if (pendingLive) pendingLive.push(ev);
+      else if (!state.events.some((e) => e.id === ev.id)) {
+        state.events.push(ev);
+        scheduleRender();
+      }
     }
     clearTimeout(sessionsTimer);
     sessionsTimer = setTimeout(() => refreshSessions().catch(console.error), 300);

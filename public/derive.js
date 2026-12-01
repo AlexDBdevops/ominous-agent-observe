@@ -125,6 +125,19 @@ export function formatDuration(ms) {
 }
 
 /**
+ * Eventos de la sesión abierta: la instantánea recién pedida manda y se le
+ * añade lo recibido en vivo desde que se pidió, sin repetir ningún id. Lo que
+ * la vista tuviera antes no entra: tras un reinicio del servidor los id
+ * pueden empezar otra vez y chocar con los nuevos.
+ */
+export function mergeEvents(snapshot, live) {
+  const seen = new Set(snapshot.map((e) => e.id));
+  const out = [...snapshot];
+  for (const e of live) if (!seen.has(e.id)) { seen.add(e.id); out.push(e); }
+  return out;
+}
+
+/**
  * Filas de la tabla a partir de los eventos crudos de una sesión.
  * Los PreToolUse/PostToolUse se emparejan por tool_use_id (o, si falta, por
  * orden y nombre de herramienta). Sin fin real, la duración se estima con el
