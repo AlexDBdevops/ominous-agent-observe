@@ -143,7 +143,7 @@ test('Store descarta los eventos más antiguos por lotes y mantiene las sesiones
   assert.ok(store.sessionEvents('a').every((e) => store.events.includes(e)));
 });
 
-test('POST /api/tokens guarda los números, avisa por el stream y rechaza lo que no lo es', async () => {
+test('POST /api/tokens guarda los números, avisa por el stream y rechaza lo que no lo es', { timeout: 5000 }, async () => {
   const ctrl = new AbortController();
   const stream = await fetch(base + '/api/stream', { signal: ctrl.signal });
   const reader = stream.body.getReader();
@@ -151,7 +151,12 @@ test('POST /api/tokens guarda los números, avisa por el stream y rechaza lo que
     totals: { input: 1, output: 5, cacheRead: 10, cacheWrite: 0, messages: 1 } };
   assert.equal((await post('/api/tokens', body)).status, 200);
   let seen = '';
-  while (!seen.includes('event: tokens')) seen += new TextDecoder().decode((await reader.read()).value);
+  const decoder = new TextDecoder();
+  while (!seen.includes('event: tokens')) {
+    const { done, value } = await reader.read();
+    if (done) assert.fail('stream cerrado sin event: tokens');
+    seen += decoder.decode(value, { stream: true });
+  }
   assert.match(seen, /"sessionId":"tok1"/);
   ctrl.abort();
   const t = await (await fetch(base + '/api/sessions/tok1/tokens')).json();
