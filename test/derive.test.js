@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildRows, buildLanes, packDots, subcommand, classifyTool, summarizeSession, layoutTree, formatDuration } from '../public/derive.js';
+import { buildRows, buildLanes, packDots, subcommand, classifyTool, summarizeSession, layoutTree, formatDuration, formatTokens } from '../public/derive.js';
 
 let id = 0;
 const ev = (ts, hookName, payload = {}) => ({ id: ++id, ts, sessionId: 's1', agentId: 's1', hookName, cwd: '/p/demo', payload });
@@ -186,4 +186,32 @@ test('el resumen aguanta un cwd que no es texto o es la raíz', () => {
   // Un cwd raro no tapa el bueno de otro evento de la misma sesión.
   const s = summarizeSession('s', [{ ...ev(1, 'Stop'), cwd: 5, payload: {} }, { ...ev(2, 'Stop'), cwd: '/p/demo', payload: {} }]);
   assert.equal(s.project, 'demo');
+});
+
+test('QA-20: formatTokens cambia de unidad después de redondear', () => {
+  assert.equal(formatTokens(999499), '999k');
+  assert.equal(formatTokens(999500), '1M');
+  assert.equal(formatTokens(999999), '1M');
+  assert.equal(formatTokens(999.4), '999');
+  assert.equal(formatTokens(999.6), '1k');
+});
+
+test('QA-11: un PostToolUse con ts anterior a su PreToolUse se empareja por tool_use_id', () => {
+  const rows = buildRows([
+    ev(1000, 'PreToolUse', { tool_name: 'Read', tool_use_id: 't1', tool_input: { file_path: '/a/b.js' } }),
+    ev(990, 'PostToolUse', { tool_name: 'Read', tool_use_id: 't1', tool_response: { content: 'x' }, duration_ms: 3 }),
+  ], { now: 2000 });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].running, false);
+  assert.equal(rows[0].durationMs, 3);
+  assert.equal(rows[0].output, 'x');
+});
+
+test('QA-11: sin duration_ms y con el Post antes del Pre la duración no es negativa', () => {
+  const rows = buildRows([
+    ev(1000, 'PreToolUse', { tool_name: 'Glob', tool_use_id: 't2', tool_input: { pattern: '*.js' } }),
+    ev(990, 'PostToolUse', { tool_name: 'Glob', tool_use_id: 't2', tool_response: 'a.js' }),
+  ], { now: 2000 });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].durationMs, 0);
 });

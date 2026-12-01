@@ -102,8 +102,9 @@ function exitInfo(end) {
 /** 950 → "950", 12400 → "12.4k", 1234567 → "1.23M". */
 export function formatTokens(n) {
   if (n == null || !Number.isFinite(n)) return '—';
-  if (n < 1000) return String(Math.round(n));
-  if (n < 1e6) return (n / 1000).toFixed(n < 1e4 ? 1 : 0).replace(/\.0$/, '') + 'k';
+  // La unidad se decide con el valor ya redondeado: 999 500 es "1M", no "1000k".
+  if (Math.round(n) < 1000) return String(Math.round(n));
+  if (Math.round(n / 1000) < 1000) return (n / 1000).toFixed(n < 1e4 ? 1 : 0).replace(/\.0$/, '') + 'k';
   return (n / 1e6).toFixed(2).replace(/\.?0+$/, '') + 'M';
 }
 
@@ -139,6 +140,18 @@ export function buildRows(events, { now = Date.now(), tokens = null } = {}) {
     if (r.nextTs != null) { r.durationMs = r.nextTs - r.ts; r.estimated = true; }
   };
 
+  // Fin de cada herramienta por tool_use_id, sin depender del orden: con
+  // herramientas de pocos ms el hook Post puede llevar un ts anterior al Pre.
+  const endById = new Map();
+  const preIds = new Set();
+  for (const ev of sorted) {
+    const tid = ev.payload?.tool_use_id;
+    if (!tid) continue;
+    if (ev.hookName === TOOL_START) preIds.add(tid);
+    else if (TOOL_END.has(ev.hookName) && !endById.has(tid)) endById.set(tid, ev);
+  }
+  const consumed = new Set(); // fines ya adjuntados a su Pre
+
   sorted.forEach((ev, i) => {
     const p = ev.payload ?? {};
     const hook = ev.hookName;
@@ -157,11 +170,14 @@ export function buildRows(events, { now = Date.now(), tokens = null } = {}) {
       const row = makeToolRow(ev);
       row.nextTs = sorted[i + 1]?.ts ?? null;
       rows.push(row);
-      open.push(row);
+      const end = p.tool_use_id ? endById.get(p.tool_use_id) : null;
+      if (end && !consumed.has(end)) { consumed.add(end); attachEnd(row, end); } else open.push(row);
       return;
     }
 
     if (TOOL_END.has(hook)) {
+      // Ese fin va en la fila de su Pre, esté antes o después en el orden.
+      if (p.tool_use_id && preIds.has(p.tool_use_id) && endById.get(p.tool_use_id) === ev) return;
       const at = open.findIndex((r) => (p.tool_use_id ? r.toolUseId === p.tool_use_id : r.tool === p.tool_name));
       // Post sin Pre (p. ej. hook Pre no configurado): fila con lo que hay.
       const row = at === -1 ? makeToolRow(ev) : open.splice(at, 1)[0];
@@ -233,7 +249,7 @@ function attachEnd(row, ev) {
   row.end = ev.ts;
   // Claude Code manda duration_ms en el Post: es la duración real de la
   // herramienta. Sin él, la distancia al Pre (o nada si no hubo Pre).
-  row.durationMs = typeof p.duration_ms === 'number' ? p.duration_ms : row.id === ev.id ? null : ev.ts - row.ts;
+  row.durationMs = typeof p.duration_ms === 'number' ? p.duration_ms : row.id === ev.id ? null : Math.max(0, ev.ts - row.ts);
   row.error = isFailure(ev);
   row.exit = exitInfo(ev);
   row.output = summarizeOutput(p.error ?? responseText(p.tool_response));
