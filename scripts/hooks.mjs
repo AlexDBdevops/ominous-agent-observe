@@ -23,9 +23,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { isAllowedUrl } from '../hooks/ominous-observe-common.mjs';
+import { isAllowedUrl, isLoopbackHost } from '../hooks/ominous-observe-common.mjs';
 
-export { isAllowedUrl };
+export { isAllowedUrl, isLoopbackHost };
 
 export const EVENT_HOOKS = ['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'InstructionsLoaded', 'PreToolUse', 'PostToolUse',
   'PostToolUseFailure', 'Stop', 'SubagentStart', 'SubagentStop'];
@@ -49,10 +49,7 @@ export const KEEP_BACKUPS = 5;
 // pero solo los de observe (en este equipo, o en la --url indicada). Un hook
 // http de otra herramienta que también acabe en /api/hooks no se toca.
 const isLoopbackUrl = (u) => {
-  try {
-    const host = new URL(u).hostname.replace(/^\[|\]$/g, '');
-    return host === 'localhost' || host === '::1' || /^127(\.\d{1,3}){3}$/.test(host);
-  } catch { return false; }
+  try { return isLoopbackHost(new URL(u).hostname); } catch { return false; }
 };
 const isOldHttpFor = (url) => (h) => h?.type === 'http' && typeof h.url === 'string' && /\/api\/hooks$/.test(h.url)
   && (isLoopbackUrl(h.url) || (typeof url === 'string' && h.url === url.replace(/\/$/, '') + '/api/hooks'));

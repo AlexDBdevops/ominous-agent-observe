@@ -6,7 +6,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { installHooks, uninstallHooks, isAllowedUrl, EVENT_HOOKS, TOKEN_HOOKS, SYNC_EVENT_HOOKS, SYNC_TIMEOUT, SCRIPT_NAME, EVENTS_SCRIPT_NAME, COMMON_SCRIPT_NAME } from '../scripts/hooks.mjs';
+import { installHooks, uninstallHooks, isAllowedUrl, isLoopbackHost, EVENT_HOOKS, TOKEN_HOOKS, SYNC_EVENT_HOOKS, SYNC_TIMEOUT, SCRIPT_NAME, EVENTS_SCRIPT_NAME, COMMON_SCRIPT_NAME } from '../scripts/hooks.mjs';
 
 const url = 'http://127.0.0.1:4982';
 const scriptPath = '/home/u/.claude/hooks/' + SCRIPT_NAME;
@@ -136,6 +136,11 @@ test('SEC-08: http solo hacia loopback; fuera del equipo, https', () => {
     assert.equal(isAllowedUrl(bad), false, bad);
   }
   assert.throws(() => execFileSync(process.execPath, [SCRIPT, 'install', '--dry-run', '--url', 'http://example.com:4982'], { stdio: 'pipe' }));
+});
+
+test('QA-15: una sola regla de loopback para los hooks y el instalador', () => {
+  for (const h of ['localhost', '127.0.0.1', '127.1.2.3', '::1', '[::1]']) assert.equal(isLoopbackHost(h), true, h);
+  for (const h of ['127.0.0.1.evil.com', '10.0.0.5', '0.0.0.0', '::', '', 'example.com', undefined]) assert.equal(isLoopbackHost(h), false, String(h));
 });
 
 test('SEC-08: el hook de eventos descarta la respuesta y manda el token si lo hay', async () => {

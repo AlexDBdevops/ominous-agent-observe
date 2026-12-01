@@ -11,6 +11,17 @@ import { fileURLToPath } from 'node:url';
 export const DEFAULT_URL = 'http://127.0.0.1:4982';
 
 /**
+ * ¿Es el propio equipo? localhost, 127.x.x.x o ::1 (con o sin corchetes).
+ * Una sola regla para los hooks (qué URL admite http) y para el instalador
+ * (qué hooks http antiguos son de observe).
+ */
+export function isLoopbackHost(hostname) {
+  if (typeof hostname !== 'string') return false;
+  const host = hostname.replace(/^\[|\]$/g, '');
+  return host === 'localhost' || host === '::1' || /^127(\.\d{1,3}){3}$/.test(host);
+}
+
+/**
  * http solo hacia el propio equipo; fuera de él, https. Solo caracteres
  * seguros: la URL va sin comillas en el comando del hook.
  */
@@ -20,8 +31,7 @@ export function isAllowedUrl(value) {
   try { u = new URL(value); } catch { return false; }
   if (u.protocol === 'https:') return true;
   if (u.protocol !== 'http:') return false;
-  const host = u.hostname.replace(/^\[|\]$/g, '');
-  return host === 'localhost' || host === '::1' || /^127(\.\d{1,3}){3}$/.test(host);
+  return isLoopbackHost(u.hostname);
 }
 
 /**
