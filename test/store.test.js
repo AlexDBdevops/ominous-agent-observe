@@ -199,3 +199,40 @@ test('load descarta líneas JSON válidas que no son un evento y arranca igual',
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// QA-09
+test('si compact() falla, insert no lanza ni reintenta la compactación en cada evento', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'observe-compact-fail-'));
+  const orig = console.error;
+  let errors = 0;
+  console.error = () => { errors++; };
+  try {
+    const store = new Store({ dataDir: dir, maxEvents: 10 });
+    // Un directorio en el lugar del temporal hace fallar la escritura.
+    fs.mkdirSync(path.join(dir, 'events.jsonl.tmp'));
+    for (let i = 0; i < 30; i++) store.insert({ ts: Date.now(), sessionId: 's', agentId: 's', hookName: 'Stop', payload: {} });
+    assert.equal(store.events.at(-1).id, 30);
+    // Tras un fallo se espera a acumular otra tanda de líneas: con 30 eventos
+    // y maxEvents=10 son unos pocos intentos, no uno por cada insert.
+    assert.ok(errors >= 1 && errors <= 6, `se intentó compactar ${errors} veces`);
+  } finally {
+    console.error = orig;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('compact() escribe por lotes y conserva todos los eventos en orden', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'observe-compact-big-'));
+  try {
+    const store = new Store({ dataDir: dir, maxEvents: 5000 });
+    for (let i = 0; i < 2500; i++) store.insert({ ts: Date.now(), sessionId: `s${i}`, agentId: 'a', hookName: 'Stop', payload: {} }, false);
+    store.compact();
+    const lines = fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.equal(lines.length, 2500);
+    assert.equal(lines[0].sessionId, 's0');
+    assert.equal(lines.at(-1).sessionId, 's2499');
+    assert.equal(lines.at(-1).id, 2500);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

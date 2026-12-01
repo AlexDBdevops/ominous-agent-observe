@@ -69,6 +69,7 @@ const DAY = 86400e3;
 const READ_CHUNK = 1024 * 1024;
 // Una línea más larga que esto no la ha escrito el servidor: se descarta.
 const MAX_LINE = 32 * 1024 * 1024;
+const COMPACT_BATCH = 1000;
 
 /**
  * Lee un JSONL por partes y devuelve solo sus últimas `keep` líneas no vacías,
@@ -174,10 +175,32 @@ export class Store {
     return before - this.events.length;
   }
 
+  /**
+   * Reescribe el fichero con los eventos en memoria. Se escribe por lotes para
+   * no montar todo el fichero en un único string (con detail=completo podría
+   * pasar del máximo de V8). Si falla, se deja el fichero como estaba, se
+   * aplaza el siguiente intento y no se lanza: un insert no debe fallar por ello.
+   */
   compact() {
     const tmp = this.file + '.tmp';
-    fs.writeFileSync(tmp, this.events.map((ev) => JSON.stringify(ev) + '\n').join(''), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    let fd = null;
+    try {
+      fd = fs.openSync(tmp, 'w', 0o600);
+      for (let i = 0; i < this.events.length; i += COMPACT_BATCH) {
+        let chunk = '';
+        for (const ev of this.events.slice(i, i + COMPACT_BATCH)) chunk += JSON.stringify(ev) + '\n';
+        fs.writeSync(fd, chunk);
+      }
+      fs.closeSync(fd);
+      fd = null;
+      fs.renameSync(tmp, this.file);
+    } catch (err) {
+      console.error('No se pudo compactar events.jsonl:', err);
+      if (fd !== null) try { fs.closeSync(fd); } catch {}
+      try { fs.rmSync(tmp, { force: true }); } catch {}
+    }
+    // También tras un fallo: el próximo intento espera a otras 1,2 × maxEvents
+    // líneas en vez de repetirse en cada insert.
     this.fileLines = this.events.length;
   }
 
