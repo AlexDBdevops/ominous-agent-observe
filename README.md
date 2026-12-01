@@ -137,7 +137,7 @@ Ve lo que hacen tus sesiones (comandos, rutas y salidas), así que está pensado
 - **Escritura desde otras webs.** `POST` exige `content-type: application/json` y rechaza otros orígenes, así que una página no puede inyectar eventos ni tokens.
 - **Sin acceso a tus conversaciones.** El container no monta nada de tu equipo. Los tokens llegan como números desde el hook, y el servidor rechaza cualquier campo que no lo sea.
 - **Datos mínimos.** Por defecto solo guarda lo que se ve, con los secretos habituales tapados y sin el contenido de los ficheros que se escriben. Los eventos caducan a los 14 días.
-- **Container endurecido.** Sistema de archivos de solo lectura (salvo `/data` y `/tmp`), sin capacidades de Linux, `no-new-privileges` y usuario `node`. La imagen no lleva npm, npx, yarn ni corepack. Cada PR pasa Trivy y CodeQL.
+- **Container endurecido.** Sistema de archivos de solo lectura (salvo `/data` y `/tmp`), sin capacidades de Linux, `no-new-privileges` y usuario `node`. La imagen no lleva npm, npx, yarn ni corepack. Cada PR pasa gitleaks y Trivy; con el repo público, también CodeQL, y el ruleset bloquea la fusión si deja alertas de seguridad altas o críticas.
 - **Límites.** Cuerpos de hasta 5 MB y un máximo de eventos en memoria (`OBSERVE_MAX_EVENTS`).
 
 ## Desarrollo
@@ -169,9 +169,9 @@ API: `POST /api/hooks`, `POST /api/events`, `POST /api/tokens`, `GET /api/health
 No hay despliegue: el proyecto corre en local. GitHub Actions comprueba cada PR y `main`:
 
 - `ci`: tests en Node 22 y 24; zizmor sobre los workflows; gitleaks sobre todo el historial (los falsos positivos ya publicados están en `.gitleaksignore`); imagen Docker con prueba de humo (salud, ingesta de un hook, bloqueo de Host ajeno y de escritura sin JSON) y escaneo Trivy de vulnerabilidades altas y críticas.
-- `codeql`: análisis de seguridad del código, también una vez por semana. Solo corre con el repo público.
+- `codeql`: análisis de seguridad del código, también una vez por semana. Solo corre con el repo público (code scanning es gratis ahí; en privados necesita GitHub Advanced Security); si se omite, lo avisa en el resumen del run.
 - Dependabot abre cada mes PRs para las acciones, la imagen base de Node, la de Trivy (`tools/ci/trivy/Dockerfile`) y zizmor, solo con versiones publicadas hace al menos 7 días. Todo va fijado por SHA, digest o hash.
-- `.github/rulesets/main.json` protege `main`: sin borrado ni force push, PR obligatoria y `test`, `audit`, `secrets` y `docker` en verde. Se aplica con `gh api -X POST repos/<dueño>/<repo>/rulesets --input .github/rulesets/main.json` (repo público o GitHub Pro).
+- `.github/rulesets/main.json` protege `main`: sin borrado ni force push, PR obligatoria y `test`, `audit`, `secrets` y `docker` en verde, y sin alertas de CodeQL altas o críticas (regla `code_scanning`). Se aplica con `gh api -X POST repos/<dueño>/<repo>/rulesets --input .github/rulesets/main.json` (repo público o GitHub Pro).
 
 Para contribuir, ver [`CONTRIBUTING.md`](CONTRIBUTING.md). Los cambios de cada versión están en [`CHANGELOG.md`](CHANGELOG.md).
 

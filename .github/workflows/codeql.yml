@@ -8,6 +8,17 @@ on:
     - cron: '23 5 * * 1'
 permissions: { contents: read }
 jobs:
+  # Sin análisis no hay aviso en la PR: lo dejamos escrito en el resumen del run
+  skipped:
+    if: github.event.repository.visibility != 'public'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Report skipped analysis
+        run: |
+          echo "::warning::CodeQL omitido: el repo no es público y code scanning necesita GitHub Advanced Security."
+          echo "CodeQL omitido: el repo no es público y code scanning necesita GitHub Advanced Security." >> "$GITHUB_STEP_SUMMARY"
+
   analyze:
     # Code scanning es gratis en repos públicos; en privados necesita GitHub Advanced Security
     if: github.event.repository.visibility == 'public'

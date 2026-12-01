@@ -55,3 +55,12 @@ test('SEC-06: la imagen de Trivy va fijada por digest en un Dockerfile que vigil
   assert.match(ci, /tools\/ci\/trivy\/Dockerfile/);
   assert.match(read('.github/dependabot.yml'), /directory: \/tools\/ci\/trivy/);
 });
+
+test('SEC-15: CodeQL bloquea alertas altas y avisa cuando se omite', () => {
+  const rule = ruleset().rules.find((r) => r.type === 'code_scanning');
+  assert.ok(rule, 'regla code_scanning en el ruleset');
+  assert.deepEqual(rule.parameters.code_scanning_tools.map((t) => [t.tool, t.security_alerts_threshold]), [['CodeQL', 'high_or_higher']]);
+  const codeql = read('.github/workflows/codeql.yml');
+  assert.match(codeql, /visibility != 'public'[\s\S]*GITHUB_STEP_SUMMARY/);
+  assert.doesNotMatch(read('README.md'), /Cada PR pasa Trivy y CodeQL\./);
+});
