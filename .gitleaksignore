@@ -2,3 +2,10 @@
 # publicado). Desde entonces el test los monta por partes.
 22cbf55738cc6889a13f3ff450289a90e25947eb:test/privacy.test.js:curl-auth-header:15
 22cbf55738cc6889a13f3ff450289a90e25947eb:test/privacy.test.js:aws-access-token:14
+
+# Falsos positivos de gitleaks (curl-auth-user): la propia regex de redacción de
+# `curl -u usuario:clave` en server/privacy.js. La línea lleva gitleaks:allow.
+2df523adeea16d5177dac2479c7d57fd235a4af6:server/privacy.js:curl-auth-user:25
+b1940022bd03974d3754c2618b7f060f1f99034c:server/privacy.js:curl-auth-user:25
+012640787dc0f58d582d8d7d906aa73d90a82a24:server/privacy.js:curl-auth-user:25
+92f04820ed53c47caffcec633bbc11d90fe17930:server/privacy.js:curl-auth-user:25
