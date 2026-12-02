@@ -272,3 +272,26 @@ test('SEC-04: detecta si se escucha fuera de loopback', () => {
   for (const h of ['127.0.0.1', 'localhost', '::1', '[::1]', '127.0.0.2']) assert.equal(isLoopbackBind(h), true, h);
   for (const h of ['0.0.0.0', '::', '192.168.1.20', '', 'mi-equipo.local']) assert.equal(isLoopbackBind(h), false, h);
 });
+
+// SEC2-01: una petición con un request-target que new URL no acepta no debe
+// tirar el proceso; se responde 400 y el servidor sigue atendiendo.
+test('request-target inválido responde 400 sin tumbar el servidor', async () => {
+  const net = await import('node:net');
+  const raw = (target) =>
+    new Promise((resolve, reject) => {
+      const { port } = server.address();
+      const s = net.connect(port, '127.0.0.1', () => {
+        s.end(`GET ${target} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`);
+      });
+      let out = '';
+      s.on('data', (d) => (out += d));
+      s.on('end', () => resolve(out));
+      s.on('error', reject);
+    });
+  for (const target of ['//', 'http://[', '/%E0%A4%A', '/api/sessions/%E0%A4%A/events']) {
+    const out = await raw(target);
+    assert.match(out, /^HTTP\/1\.1 400 /, `target ${target}`);
+  }
+  const res = await fetch(base + '/api/health');
+  assert.equal(res.status, 200);
+});

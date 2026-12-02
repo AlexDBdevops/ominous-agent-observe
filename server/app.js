@@ -207,10 +207,27 @@ export function createApp(store, { tokens = null, extraHosts = [], detail = 'min
     return sendJson(res, 200, { ok: true, tools: Object.keys(clean.byTool).length });
   }
 
-  return http.createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://localhost');
-    const p = url.pathname;
+  // Cualquier excepción que escape del manejador (asíncrono) acabaría como
+  // rechazo no capturado y Node cerraría el proceso: se responde 500.
+  return http.createServer((req, res) => {
+    handle(req, res).catch((err) => {
+      console.error(err);
+      if (!res.headersSent) sendJson(res, 500, { error: 'error interno' });
+      else res.destroy();
+    });
+  });
+
+  async function handle(req, res) {
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
+    // Un request-target como `//` o `http://[` hace que new URL lance:
+    // se rechaza antes de mirar Host o token (SEC2-01).
+    let url;
+    try {
+      url = new URL(req.url, 'http://localhost');
+    } catch {
+      return sendJson(res, 400, { error: 'ruta no válida' });
+    }
+    const p = url.pathname;
 
     // Protección contra DNS rebinding y peticiones de otras webs: solo se
     // atiende si el Host es uno permitido, y una web ajena (Origin distinto)
@@ -292,8 +309,9 @@ export function createApp(store, { tokens = null, extraHosts = [], detail = 'min
 
       return sendJson(res, 404, { error: 'no encontrado' });
     } catch (err) {
+      if (err instanceof URIError) return sendJson(res, 400, { error: 'ruta no válida' });
       console.error(err);
       return sendJson(res, 500, { error: 'error interno' });
     }
-  });
+  }
 }
