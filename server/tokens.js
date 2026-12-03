@@ -7,6 +7,13 @@ import path from 'node:path';
 const FIELDS = ['input', 'output', 'cacheRead', 'cacheWrite'];
 const MAX_TOOLS = 20000;
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+// Mismo formato de session_id que el Store (server/store.js).
+const SESSION_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+// Topes de memoria (SEC2-03). Cada herramienta ocupa ~140 bytes en memoria:
+// MAX_TOTAL_TOOLS acota todas las sesiones a unas decenas de MB, y
+// MAX_PENDING, las sesiones que el Store aún no conoce.
+const MAX_TOTAL_TOOLS = 500000;
+const MAX_PENDING = 50;
 
 const count = (v) => (Number.isFinite(v) && v >= 0 && v < 1e12 ? Math.floor(v) : null);
 
@@ -17,7 +24,7 @@ const count = (v) => (Number.isFinite(v) && v >= 0 && v < 1e12 ? Math.floor(v) :
 export function sanitizeTokens(body) {
   if (!body || typeof body !== 'object') return null;
   const sessionId = body.session_id;
-  if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 200) return null;
+  if (typeof sessionId !== 'string' || !SESSION_ID_RE.test(sessionId)) return null;
   const t = body.totals;
   if (!t || typeof t !== 'object') return null;
   const totals = {};
@@ -40,8 +47,12 @@ export function sanitizeTokens(body) {
 const SAVE_DELAY_MS = 3000;
 
 export class TokenStore {
-  constructor({ dataDir = null, saveDelayMs = SAVE_DELAY_MS } = {}) {
-    this.bySession = new Map(); // sessionId → { byTool, totals }
+  constructor({ dataDir = null, saveDelayMs = SAVE_DELAY_MS, maxTools = MAX_TOTAL_TOOLS, maxPending = MAX_PENDING } = {}) {
+    this.bySession = new Map(); // sessionId → { byTool, totals }, de la menos a la más reciente
+    this.pending = new Set(); // sesiones que el Store aún no conocía al recibirlas
+    this.tools = 0; // herramientas guardadas entre todas las sesiones
+    this.maxTools = maxTools;
+    this.maxPending = maxPending;
     this.file = dataDir ? path.join(dataDir, 'tokens.json') : null;
     this.saveDelayMs = saveDelayMs;
     this.timer = null;
@@ -49,8 +60,9 @@ export class TokenStore {
       try {
         for (const [id, v] of Object.entries(JSON.parse(fs.readFileSync(this.file, 'utf8')))) {
           const clean = sanitizeTokens({ session_id: id, ...v });
-          if (clean) this.bySession.set(id, { byTool: clean.byTool, totals: clean.totals });
+          if (clean) this.put(id, clean);
         }
+        this.enforceLimit(null);
       } catch { /* fichero dañado: se empieza de cero */ }
     }
   }
@@ -60,13 +72,51 @@ export class TokenStore {
    * Con herramientas en paralelo corren varios hooks a la vez y una foto
    * antigua puede llegar después de una nueva: si trae menos mensajes del
    * modelo que la guardada, se ignora. Devuelve si se guardó.
+   *
+   * known = false: el Store aún no tiene eventos de la sesión (puede ganar la
+   * carrera al primer evento). Esas sesiones se guardan en un cupo pequeño
+   * (maxPending) que desaloja la más antigua. Además, si se pasa del tope
+   * global de herramientas, se olvidan las sesiones menos recientes (SEC2-03).
    */
-  set({ sessionId, byTool, totals }) {
+  set({ sessionId, byTool, totals }, { known = true } = {}) {
     const prev = this.bySession.get(sessionId);
     if (prev && totals.messages < prev.totals.messages) return false;
-    this.bySession.set(sessionId, { byTool, totals });
+    this.put(sessionId, { byTool, totals });
+    this.pending.delete(sessionId);
+    if (!known) {
+      this.pending.add(sessionId);
+      for (const id of this.pending) {
+        if (this.pending.size <= this.maxPending) break;
+        if (id !== sessionId) this.forget(id);
+      }
+    }
+    this.enforceLimit(sessionId);
     this.scheduleSave();
     return true;
+  }
+
+  /** Guarda la sesión como la más reciente y lleva la cuenta de herramientas. */
+  put(sessionId, { byTool, totals }) {
+    this.forget(sessionId);
+    this.bySession.set(sessionId, { byTool, totals });
+    this.tools += Object.keys(byTool).length;
+  }
+
+  forget(sessionId) {
+    const prev = this.bySession.get(sessionId);
+    if (!prev) return false;
+    this.tools -= Object.keys(prev.byTool).length;
+    this.bySession.delete(sessionId);
+    this.pending.delete(sessionId);
+    return true;
+  }
+
+  /** Olvida las sesiones menos recientes hasta quedar dentro de maxTools (salvo keep). */
+  enforceLimit(keep) {
+    for (const id of this.bySession.keys()) {
+      if (this.tools <= this.maxTools) break;
+      if (id !== keep) this.forget(id);
+    }
   }
 
   get(sessionId) {
@@ -77,7 +127,7 @@ export class TokenStore {
   /** Olvida las sesiones que ya no tienen eventos (caducidad o límite). */
   retain(sessionIds) {
     let changed = false;
-    for (const id of this.bySession.keys()) if (!sessionIds.has(id)) { this.bySession.delete(id); changed = true; }
+    for (const id of this.bySession.keys()) if (!sessionIds.has(id) && this.forget(id)) changed = true;
     if (changed) this.scheduleSave();
   }
 

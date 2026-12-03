@@ -214,3 +214,52 @@ test('formatTokens', () => {
   assert.equal(formatTokens(1234567), '1.23M');
   assert.equal(formatTokens(null), '—');
 });
+
+// SEC2-03: los tokens no pueden ser un sumidero de memoria sin límite.
+const smallTotals = (messages = 1) => ({ input: 1, output: 1, cacheRead: 0, cacheWrite: 0, messages });
+
+test('sanitizeTokens exige un session_id con el mismo formato que el Store (SEC2-03)', () => {
+  const ok = { session_id: 'abc-1.2:3_x', byTool: {}, totals: smallTotals() };
+  assert.ok(sanitizeTokens(ok));
+  for (const bad of ['con espacio', 'x'.repeat(129), '../../etc', 'a/b', '<script>']) {
+    assert.equal(sanitizeTokens({ ...ok, session_id: bad }), null, bad);
+  }
+});
+
+test('200 POST /api/tokens con sesiones inexistentes no superan el tope de sesiones pendientes (SEC2-03)', async () => {
+  const store = new Store({});
+  const tokens = new TokenStore({ maxPending: 10 });
+  const server = createApp(store, { tokens });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${server.address().port}/api/tokens`;
+  const post = (body) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  const oneTool = { toolu_f: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } };
+  try {
+    store.insert({ ts: Date.now(), sessionId: 'real', agentId: 'real', hookName: 'Stop', payload: {} });
+    await post({ session_id: 'real', byTool: oneTool, totals: smallTotals() });
+    for (let i = 0; i < 200; i++) await post({ session_id: `falsa-${i}`, byTool: oneTool, totals: smallTotals() });
+    assert.ok(tokens.bySession.size <= 11, `bySession.size = ${tokens.bySession.size}`);
+    assert.equal(tokens.get('real').available, true, 'la sesión que el Store conoce no se desaloja');
+    assert.equal(tokens.get('falsa-199').available, true, 'la más reciente sigue (puede ganar la carrera al primer evento)');
+    assert.equal(tokens.get('falsa-0').available, false);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+test('TokenStore tiene un tope global de herramientas y desaloja la sesión menos reciente (SEC2-03)', () => {
+  const tools = (n, p) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${p}${i}`, { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, shared: 1 }]));
+  const ts = new TokenStore({ maxTools: 25 });
+  ts.set({ sessionId: 'a', byTool: tools(10, 'a'), totals: smallTotals() });
+  ts.set({ sessionId: 'b', byTool: tools(10, 'b'), totals: smallTotals() });
+  // a se actualiza: pasa a ser la más reciente.
+  ts.set({ sessionId: 'a', byTool: tools(10, 'a'), totals: smallTotals(2) });
+  ts.set({ sessionId: 'c', byTool: tools(10, 'c'), totals: smallTotals() });
+  assert.equal(ts.get('b').available, false, 'se desaloja la menos reciente');
+  assert.equal(ts.get('a').available, true);
+  assert.equal(ts.get('c').available, true);
+  assert.ok(ts.tools <= 25);
+  ts.retain(new Set(['c']));
+  assert.equal(ts.tools, 10, 'retain descuenta lo olvidado');
+});
