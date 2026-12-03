@@ -232,3 +232,45 @@ test('SEC2-04: en modo minimo no se guarda el contenido que escribe Write, solo 
   // La salida de Bash se sigue guardando.
   assert.equal(minimizePayload('PostToolUse', { tool_name: 'Bash', tool_response: { stdout: 'hola' } }).tool_response.stdout, 'hola');
 });
+
+test('SEC2-05: un evento con muchos campos de "-pwd"/"-key" no bloquea el servidor', () => {
+  for (const unit of ['-pwd', '-key']) {
+    const s = unit.repeat(1600);
+    const tool_input = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`k${i}`, s]));
+    const body = { session_id: 's1', hook_event_name: 'PostToolUse', tool_name: s, error: s, tool_input, tool_response: { stdout: s } };
+    let rec;
+    const t = ms(() => { rec = normalize(body); });
+    assert.ok(t < 100, `normalize tardó ${t.toFixed(0)} ms con "${unit}"`);
+    assert.ok(rec && rec.payload.tool_input);
+  }
+  // Por sí sola, la regex de asignaciones es lineal.
+  for (const s of ['-pwd'.repeat(25000), '-key'.repeat(25000), 'a_token'.repeat(15000), ' = '.repeat(30000), 'x:'.repeat(50000)]) {
+    const t = ms(() => redact(s));
+    assert.ok(t < 100, `redact tardó ${t.toFixed(0)} ms con ${s.slice(0, 8)}…`);
+  }
+});
+
+test('SEC2-05: la redacción de asignaciones sigue tapando las claves habituales', () => {
+  const cases = [
+    [fake('DB_PASSWORD', '=supersecreto npm start'), 'DB_PASSWORD=[oculto] npm start'],
+    [fake('"client_secret"', ': "zzzzzzzzzz"'), '"client_secret": "[oculto]"'],
+    [fake('export GITHUB_TOKEN', '=abcd1234&x=1'), 'export GITHUB_TOKEN=[oculto]&x=1'],
+    [fake('aws_secret_access_key ', '= wJalrXUtnFEMI'), 'aws_secret_access_key = [oculto]'],
+    [fake('my-api-key: ', "'qwerty12'"), "my-api-key: '[oculto]'"],
+    [fake('db.pwd', '=hunter22'), 'db.pwd=[oculto]'],
+    ['keyboard=qwerty layout: es', 'keyboard=qwerty layout: es'],
+    ['token=abc', 'token=abc'],
+    ['monkey=bananas', 'monkey=bananas'],
+  ];
+  for (const [input, expected] of cases) assert.equal(redact(input), expected, input);
+});
+
+test('SEC2-05: hay un presupuesto de caracteres a redactar por evento', () => {
+  const s = 'x'.repeat(6000);
+  const tool_input = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`k${i}`, s]));
+  const out = minimizePayload('PostToolUse', { tool_name: 'Bash', tool_input: { command: 'ls', ...tool_input } });
+  assert.equal(out.tool_input.command, 'ls');
+  // Los primeros campos se guardan recortados; cuando se agota el presupuesto, solo el tamaño.
+  assert.ok(out.tool_input.k0.startsWith('xxx'));
+  assert.equal(out.tool_input.k38, `[${s.length} car.]`);
+});
