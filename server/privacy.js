@@ -80,6 +80,11 @@ const PLAIN = ['tool_name', 'tool_use_id', 'duration_ms', 'agent_id', 'agent_typ
 // Entradas de herramientas que son contenido de ficheros: nunca se guardan.
 const CONTENT_KEYS = new Set(['content', 'old_string', 'new_string', 'new_source', 'file_text', 'edits', 'old_str', 'new_str']);
 
+// Herramientas que escriben ficheros: su respuesta repite el contenido escrito.
+const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+// Respuesta de Write ({ type: 'create'|'update', filePath, content, … }), venga de la herramienta que venga.
+const isEditResponse = (resp) => (resp.type === 'create' || resp.type === 'update') && typeof resp.filePath === 'string';
+
 // Las claves de tool_input llegan de fuera: solo nombres de campo normales
 // (nada de __proto__ ni constructor) y como mucho 40.
 const KEY_RE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
@@ -101,11 +106,18 @@ function minimizeInput(input) {
 }
 
 // La salida se reduce a lo que muestra la tabla (12 líneas) y al resultado.
-function minimizeResponse(resp, filePath) {
+function minimizeResponse(resp, filePath, toolName) {
   if (resp == null) return undefined;
   const sensitive = isSensitiveFile(filePath) || isSensitiveFile(resp?.file?.filePath);
   if (typeof resp === 'string') return sensitive ? { stdout: HIDDEN, stdout_chars: resp.length } : keep(resp, 2000);
   if (typeof resp !== 'object') return undefined;
+  // De lo que escribe una herramienta de edición solo se guarda el tamaño.
+  if (EDIT_TOOLS.has(toolName) || isEditResponse(resp)) {
+    const out = { stdout: '' };
+    if (typeof resp.content === 'string') out.content_chars = resp.content.length;
+    for (const k of ['is_error', 'interrupted']) if (typeof resp[k] === 'boolean') out[k] = resp[k];
+    return out;
+  }
   let text;
   if (typeof resp.stdout === 'string' || typeof resp.stderr === 'string') text = [resp.stdout, resp.stderr].filter(Boolean).join('\n');
   else if (typeof resp.content === 'string') text = resp.content;
@@ -132,7 +144,7 @@ export function minimizePayload(hookName, payload) {
   const input = minimizeInput(payload.tool_input);
   if (input) out.tool_input = input;
   const ti = payload.tool_input;
-  const resp = minimizeResponse(payload.tool_response, ti && typeof ti === 'object' ? ti.file_path ?? ti.path ?? ti.notebook_path : undefined);
+  const resp = minimizeResponse(payload.tool_response, ti && typeof ti === 'object' ? ti.file_path ?? ti.path ?? ti.notebook_path : undefined, payload.tool_name);
   if (resp !== undefined) out.tool_response = resp;
   return out;
 }

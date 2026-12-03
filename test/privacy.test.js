@@ -212,3 +212,23 @@ test('QA-02: recortar antes de redactar sigue tapando un secreto que cruza el bo
   const lines = minimizePayload('PostToolUse', { tool_name: 'Bash', tool_response: { stdout: Array.from({ length: 30 }, (_, i) => `l${i}`).join('\n') } });
   assert.match(lines.tool_response.stdout, /\n… \(18 líneas más\)$/);
 });
+
+test('SEC2-04: en modo minimo no se guarda el contenido que escribe Write, solo su tamaño', () => {
+  const content = 'const HOST = "db.interno.example";\nconst ADMIN = "ana@example.com";\nexport default { HOST, ADMIN };\n';
+  for (const tool_response of [
+    { type: 'create', filePath: '/p/a.js', content, structuredPatch: [], originalFile: null },
+    { type: 'update', filePath: '/p/a.js', content, structuredPatch: [{ lines: ['+' + content] }], originalFile: content },
+  ]) {
+    const out = minimizePayload('PostToolUse', { tool_name: 'Write', tool_input: { file_path: '/p/a.js', content }, tool_response });
+    const json = JSON.stringify(out);
+    for (const line of content.split('\n').filter(Boolean)) assert.ok(!json.includes(line), line);
+    assert.doesNotMatch(json, /db\.interno|ana@example/);
+    assert.equal(out.tool_input.content_chars, content.length);
+    assert.equal(out.tool_response.content_chars, content.length);
+  }
+  // Aunque la herramienta no se llame Write, la forma de respuesta de edición también se reduce.
+  const other = minimizePayload('PostToolUse', { tool_name: 'mcp__fs__write', tool_response: { type: 'create', filePath: '/p/b.js', content } });
+  assert.doesNotMatch(JSON.stringify(other), /db\.interno|ana@example/);
+  // La salida de Bash se sigue guardando.
+  assert.equal(minimizePayload('PostToolUse', { tool_name: 'Bash', tool_response: { stdout: 'hola' } }).tool_response.stdout, 'hola');
+});
