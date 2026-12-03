@@ -295,3 +295,26 @@ test('request-target inválido responde 400 sin tumbar el servidor', async () =>
   const res = await fetch(base + '/api/health');
   assert.equal(res.status, 200);
 });
+
+// Un rechazo de promesa sin capturar se registra y no cierra el proceso.
+test('index.js registra un unhandledRejection sin terminar el proceso', async () => {
+  const { spawn } = await import('node:child_process');
+  const { pathToFileURL } = await import('node:url');
+  const index = pathToFileURL(path.resolve(import.meta.dirname, '../server/index.js')).href;
+  const probe = createApp(new Store({}));
+  await new Promise((r) => probe.listen(0, '127.0.0.1', r));
+  const port = probe.address().port;
+  await new Promise((r) => probe.close(r));
+  const code = `await import(${JSON.stringify(index)});
+    Promise.reject(new Error('rechazo-de-prueba'));
+    setTimeout(() => process.kill(process.pid, 'SIGTERM'), 300);`;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', code], {
+    env: { ...process.env, OBSERVE_PORT: String(port), OBSERVE_DATA_DIR: '', OBSERVE_TOKEN: '' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let err = '';
+  child.stderr.on('data', (c) => (err += c));
+  const exit = await new Promise((r) => child.on('close', r));
+  assert.match(err, /rechazo-de-prueba/);
+  assert.equal(exit, 0, `el proceso terminó con ${exit}: ${err}`);
+});

@@ -21,6 +21,12 @@ server.listen(PORT, HOST, () => {
   console.log(`observe escuchando en http://${HOST}:${PORT} (${store.events.length} eventos cargados, detalle ${DETAIL}, retención ${RETENTION_DAYS ? RETENTION_DAYS + ' días' : 'sin límite'})`);
 });
 
+// Una promesa rechazada sin capturar cerraría el proceso (comportamiento por
+// defecto de Node): se registra y el servidor sigue atendiendo.
+process.on('unhandledRejection', (err) => {
+  console.error('rechazo de promesa sin capturar:', err);
+});
+
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
     // Lo que el guardado diferido aún no había escrito en tokens.json.
