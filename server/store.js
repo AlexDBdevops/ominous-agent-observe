@@ -118,6 +118,15 @@ const isStoredEvent = (rec) =>
   rec !== null && typeof rec === 'object' && !Array.isArray(rec) &&
   Number.isFinite(rec.ts) && typeof rec.sessionId === 'string' && typeof rec.hookName === 'string';
 
+// Si falla (p. ej. un volumen de otro usuario), se avisa y se sigue arrancando.
+function restrict(file, mode) {
+  try {
+    fs.chmodSync(file, mode);
+  } catch (err) {
+    console.warn(`No se pudieron cerrar los permisos de ${file}:`, err.message);
+  }
+}
+
 export class Store {
   constructor({ dataDir = null, maxEvents = 50000, retentionDays = 14, detail = 'minimo' } = {}) {
     this.events = [];
@@ -133,6 +142,10 @@ export class Store {
       // Solo el dueño puede leer los eventos (comandos, rutas, salidas).
       fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
       this.file = path.join(dataDir, 'events.jsonl');
+      // mkdirSync y appendFileSync solo fijan el modo al crear: un directorio o
+      // un fichero de una versión anterior conservaría 0755/0644.
+      restrict(dataDir, 0o700);
+      for (const f of [this.file, this.file + '.tmp']) if (fs.existsSync(f)) restrict(f, 0o600);
       this.load();
     }
   }

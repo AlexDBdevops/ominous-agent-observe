@@ -277,3 +277,24 @@ test('normalize no retiene el cuerpo original: maxEvents acota la memoria', () =
   assert.ok(grown < 50, `el heap creció ${grown.toFixed(1)} MB con 200 eventos`);
 });
 
+// SEC2-08
+test('un directorio de datos y un events.jsonl ya existentes se cierran al arrancar, también en modo completo', { skip: process.platform === 'win32' }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'observe-perm-old-'));
+  try {
+    const mode = (f) => fs.statSync(f).mode & 0o777;
+    const file = path.join(dir, 'events.jsonl');
+    const line = JSON.stringify({ ts: Date.now(), sessionId: 's', agentId: 's', hookName: 'Stop', payload: {}, id: 1 });
+    fs.writeFileSync(file, line + '\n');
+    fs.writeFileSync(file + '.tmp', '');
+    fs.chmodSync(dir, 0o755);
+    fs.chmodSync(file, 0o644);
+    fs.chmodSync(file + '.tmp', 0o644);
+    const store = new Store({ dataDir: dir, detail: 'completo' });
+    assert.equal(store.events.length, 1);
+    assert.equal(mode(dir), 0o700);
+    assert.equal(mode(file), 0o600);
+    assert.equal(mode(file + '.tmp'), 0o600);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
