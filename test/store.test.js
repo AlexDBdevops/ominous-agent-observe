@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import { Store, normalize } from '../server/store.js';
 import { createApp } from '../server/app.js';
 import { TokenStore } from '../server/tokens.js';
@@ -251,3 +253,27 @@ test('un id persistido enorme no saca nextId de los enteros seguros', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// SEC2-02
+test('normalize no retiene el cuerpo original: maxEvents acota la memoria', () => {
+  v8.setFlagsFromString('--expose-gc');
+  const gc = vm.runInNewContext('gc');
+  const heap = () => { gc(); gc(); return process.memoryUsage().heapUsed; };
+  const store = new Store({ maxEvents: 1000 });
+  const line = 'x'.repeat(1.5 * 1024 * 1024);
+  const before = heap();
+  for (const detail of ['minimo', 'completo']) {
+    for (let i = 0; i < 100; i++) {
+      // Un body nuevo en cada vuelta, como el que devuelve JSON.parse por petición.
+      const body = JSON.parse(JSON.stringify({
+        session_id: 's', hook_event_name: 'PreToolUse', cwd: line + i,
+        tool_name: 'Bash', tool_input: { command: line + i },
+      }));
+      store.insert(normalize(body, Date.now(), { detail }));
+    }
+  }
+  const grown = (heap() - before) / 1024 / 1024;
+  assert.equal(store.events.length, 200);
+  assert.ok(grown < 50, `el heap creció ${grown.toFixed(1)} MB con 200 eventos`);
+});
+

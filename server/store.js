@@ -54,7 +54,7 @@ export function normalize(body, now = Date.now(), { detail = 'minimo' } = {}) {
   // muy futura o muy vieja falsearía el orden y la caducidad.
   const t = body.timestamp;
   const ts = Number.isFinite(t) && t >= now - CLIENT_PAST_MS && t <= now + CLIENT_FUTURE_MS ? t : now;
-  return {
+  const rec = {
     ts,
     sessionId,
     agentId,
@@ -63,6 +63,10 @@ export function normalize(body, now = Date.now(), { detail = 'minimo' } = {}) {
     cwd: textOrNull((isEnvelope ? body.cwd : null) ?? payload.cwd),
     payload: detail === 'completo' ? truncateDeep(payload) : minimizePayload(hookName, payload),
   };
+  // Los recortes con slice() siguen apuntando en V8 al string original (hasta
+  // 2 MB por petición): sin copiarlos, cada evento retendría el cuerpo entero y
+  // maxEvents dejaría de acotar la memoria. El registro ya es pequeño.
+  return JSON.parse(JSON.stringify(rec));
 }
 
 const DAY = 86400e3;
