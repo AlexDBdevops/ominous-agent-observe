@@ -100,8 +100,11 @@ const REDACT_MARGIN = 4096;
 // Un evento puede traer unos 55 campos; sin este tope, uno hecho a propósito
 // hace que redact recorra cientos de KB en el hilo del servidor (SEC2-05).
 // Agotado el presupuesto, de los campos que quedan solo se guarda el tamaño.
+// error y tool_response (lo que enseña la tabla) tienen su propia reserva, para
+// que muchos argumentos largos en tool_input no los dejen sin contenido.
 const REDACT_BUDGET = 32 * 1024;
-const newBudget = () => ({ left: REDACT_BUDGET });
+const OUTPUT_BUDGET = 2 * (2000 + REDACT_MARGIN);
+const newBudget = (left = REDACT_BUDGET) => ({ left });
 
 // Primeras `maxLines` líneas y como mucho `maxChars` caracteres, sin secretos.
 function keep(text, maxChars, maxLines, budget) {
@@ -190,11 +193,12 @@ export function minimizePayload(hookName, payload) {
   }
   // Solo el principio del primer prompt hace falta (es el título de la sesión).
   if (hookName === 'UserPromptSubmit') out.prompt = keep(payload.prompt, 200, 3, budget);
-  if (payload.error != null) out.error = keep(String(payload.error), 2000, 12, budget);
+  const outBudget = newBudget(OUTPUT_BUDGET);
+  if (payload.error != null) out.error = keep(String(payload.error), 2000, 12, outBudget);
   const input = minimizeInput(payload.tool_input, budget);
   if (input) out.tool_input = input;
   const ti = payload.tool_input;
-  const resp = minimizeResponse(payload.tool_response, ti && typeof ti === 'object' ? ti.file_path ?? ti.path ?? ti.notebook_path : undefined, payload.tool_name, budget);
+  const resp = minimizeResponse(payload.tool_response, ti && typeof ti === 'object' ? ti.file_path ?? ti.path ?? ti.notebook_path : undefined, payload.tool_name, outBudget);
   if (resp !== undefined) out.tool_response = resp;
   return out;
 }

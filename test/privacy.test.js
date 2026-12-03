@@ -274,3 +274,17 @@ test('SEC2-05: hay un presupuesto de caracteres a redactar por evento', () => {
   assert.ok(out.tool_input.k0.startsWith('xxx'));
   assert.equal(out.tool_input.k38, `[${s.length} car.]`);
 });
+
+test('SEC2-05: la salida y el error tienen presupuesto propio aunque tool_input lo agote', () => {
+  const s = 'x'.repeat(6000);
+  const tool_input = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`k${i}`, s]));
+  const out = minimizePayload('PostToolUseFailure', {
+    tool_name: 'mcp__srv__tool',
+    tool_input,
+    error: 'e'.repeat(5000),
+    tool_response: { stdout: 'línea visible ' + 'y'.repeat(5000), exit_code: 1 },
+  });
+  assert.equal(out.tool_input.k38, `[${s.length} car.]`);
+  assert.ok(out.error.startsWith('eee'), out.error.slice(0, 40));
+  assert.ok(out.tool_response.stdout.startsWith('línea visible yyy'), out.tool_response.stdout.slice(0, 40));
+});
