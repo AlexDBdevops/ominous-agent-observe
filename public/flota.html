@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="darkreader-lock">
+<title>Flota · Ominous Agent Observer</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 22'%3E%3Cpath d='M2 11 C 9 1, 25 1, 32 11 C 25 21, 9 21, 2 11 Z' fill='none' stroke='%233fe0ff' stroke-width='2'/%3E%3Ccircle cx='17' cy='11' r='5.2' fill='%23ff3fa4'/%3E%3C/svg%3E">
+</head>
+<body>
+<div class="flota">
+  <div class="flota-head">
+    <a class="brand" href="/" title="Volver a la línea de tiempo">
+      <svg width="34" height="22" viewBox="0 0 34 22" aria-hidden="true"><path d="M2 11 C 9 1, 25 1, 32 11 C 25 21, 9 21, 2 11 Z" fill="none" stroke="#3fe0ff" stroke-width="1.6"/><circle cx="17" cy="11" r="5.2" fill="#ff3fa4"/><circle class="pupil" cx="18" cy="11" r="2.2" fill="#07090c"/></svg>
+      <span class="brand-text"><span class="brand-name">ominous</span><span class="brand-sub">flota de IA</span></span>
+    </a>
+    <span class="sub" id="actualizado">cargando…</span>
+    <div class="flota-filtros">
+      <button data-ventana="1800000">30 min</button>
+      <button data-ventana="86400000" class="on">24 h</button>
+      <button data-ventana="0">3 días</button>
+      <select id="f-tool"><option value="">todas las IAs</option><option>claude</option><option>opencode</option><option>gemini</option><option>codex</option></select>
+      <input id="f-texto" placeholder="buscar título o carpeta">
+    </div>
+  </div>
+  <div class="kpis" id="kpis"></div>
+  <div id="equipos"></div>
+</div>
+<script type="module" src="/flota.js"></script>
+</body>
+</html>

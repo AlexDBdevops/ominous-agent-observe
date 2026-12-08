@@ -1,6 +1,7 @@
 import { Store } from './store.js';
 import { createApp } from './app.js';
 import { TokenStore } from './tokens.js';
+import { createFlota } from './flota.js';
 
 const HOST = process.env.OBSERVE_HOST || '127.0.0.1';
 const PORT = Number(process.env.OBSERVE_PORT || 4982);
@@ -17,7 +18,10 @@ const tokens = new TokenStore({ dataDir: DATA_DIR });
 tokens.retain(new Set(store.sessionIds()));
 // Nombres de host extra admitidos (p. ej. si se expone en la red con OBSERVE_BIND).
 const EXTRA_HOSTS = (process.env.OBSERVE_ALLOWED_HOSTS || '').split(',');
-const server = createApp(store, { tokens, extraHosts: EXTRA_HOSTS, detail: DETAIL });
+// Panel de flota (/flota.html): sesiones de IA de este equipo y de los alias SSH indicados.
+const FLOTA_HOSTS = (process.env.OBSERVE_FLOTA_SSH || '').split(',').map((h) => h.trim()).filter(Boolean);
+const flota = createFlota({ hosts: FLOTA_HOSTS, dias: Number(process.env.OBSERVE_FLOTA_DIAS || 3) });
+const server = createApp(store, { tokens, extraHosts: EXTRA_HOSTS, detail: DETAIL, flota });
 
 server.listen(PORT, HOST, () => {
   console.log(`observe escuchando en http://${HOST}:${PORT} (${store.events.length} eventos cargados, detalle ${DETAIL}, retención ${RETENTION_DAYS ? RETENTION_DAYS + ' días' : 'sin límite'})`);

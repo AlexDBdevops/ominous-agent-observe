@@ -72,7 +72,7 @@ export function isSameOrigin(origin, hostHeader) {
   }
 }
 
-export function createApp(store, { tokens = null, extraHosts = [], detail = 'minimo' } = {}) {
+export function createApp(store, { tokens = null, extraHosts = [], detail = 'minimo', flota = null } = {}) {
   const allowedHosts = [...LOCAL_HOSTS, ...extraHosts.map(hostname).filter(Boolean)];
   const tokensOf = (id) => (tokens ? tokens.get(id) : NO_TOKENS);
 
@@ -165,6 +165,11 @@ export function createApp(store, { tokens = null, extraHosts = [], detail = 'min
 
       if (req.method === 'GET' && p === '/api/health') {
         return sendJson(res, 200, { ok: true, events: store.events.length, sessions: store.bySession.size });
+      }
+
+      if (req.method === 'GET' && p === '/api/flota') {
+        if (!flota) return sendJson(res, 503, { error: 'flota desactivada' });
+        return sendJson(res, 200, await flota());
       }
 
       if (req.method === 'GET' && p === '/api/sessions') {
